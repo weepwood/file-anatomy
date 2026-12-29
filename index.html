@@ -1011,10 +1011,22 @@
     .line .ascii {
       border-left: 1px solid var(--line);
     }
-    .legend {flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
-    .legend > * {flex:none;white-space:nowrap}
-    .legend button {gap:6px}
-    .legend button.on {text-decoration:underline;text-underline-offset:3px}
+    .legend {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: thin;
+    }
+    .legend > * {
+      flex: none;
+      white-space: nowrap;
+    }
+    .legend button {
+      gap: 6px;
+    }
+    .legend button.on {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
     .legend .on {
       color: var(--mint);
       font-weight: 700;
@@ -1164,6 +1176,137 @@
         flex-shrink: 0;
       }
     }
+    #details strong,
+    .field code {
+      overflow-wrap: anywhere;
+      white-space: normal;
+      min-width: 0;
+    }
+    #tree .sub small {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #filterBlocks {
+      margin: 8px 10px 0;
+      min-width: 0;
+      width: calc(100% - 20px);
+      flex: none;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      padding: 7px 9px;
+      background: var(--soft);
+      color: var(--ink);
+      font: inherit;
+      font-size: 12px;
+    }
+    .emptyTree {
+      padding: 10px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .inspector {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    .inspector strong {
+      font-weight: 600;
+      color: var(--ink);
+      font-size: 12px;
+    }
+    .entries {
+      overflow: auto;
+      position: relative;
+      min-height: 0;
+    }
+    .entries button {
+      display: flex;
+      width: 100%;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 7px 8px;
+      color: var(--ink);
+      font-size: 12px;
+    }
+    .entries span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .entries small {
+      flex: none;
+      color: var(--muted);
+    }
+    .entries .current {
+      background: var(--selection);
+      color: var(--c1);
+    }
+    .waveTrack {
+      flex: 1;
+      position: relative;
+      min-height: 24px;
+      background: var(--bg);
+      border-radius: 6px;
+    }
+    .waveTrack svg {
+      position: absolute;
+      inset: 0 3px;
+      width: calc(100% - 6px);
+      height: 100%;
+      stroke: var(--c1);
+      stroke-width: 0.8;
+      fill: none;
+    }
+    .waveTrack input {
+      appearance: none;
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      cursor: crosshair;
+      border: 0;
+    }
+    .waveTrack input::-webkit-slider-thumb {
+      appearance: none;
+      background: var(--ink);
+      width: 4px;
+      height: 60px;
+      border-radius: 3px;
+    }
+    .waveTrack input::-moz-range-thumb {
+      background: var(--ink);
+      width: 4px;
+      height: 60px;
+      border: 0;
+    }
+    #stage:has(.inspector),
+    #stage:has(.facts) {
+      background: var(--soft);
+    }
+    .facts {
+      line-height: 1.85;
+      overflow-wrap: anywhere;
+      font-variant-numeric: tabular-nums;
+    }
+    .facts strong {
+      display: block;
+      color: var(--c1);
+      font-size: 18px;
+      letter-spacing: 0.03em;
+    }
+    #supported {
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
   </style>
   <header>
     <svg class="logo" viewBox="0 0 32 32">
@@ -1230,7 +1373,7 @@
               <rect x="3" y="3" width="18" height="18" rx="3" />
               <circle cx="9" cy="9" r="2" />
               <path d="m4 18 5-5 3 3 4-5 5 6" /></svg
-            >图像预览<small class="push mono" id="dims"></small>
+            >文件预览<small class="push mono" id="dims"></small>
           </h2>
           <div id="stage"></div>
           <div id="pixel"></div>
@@ -1243,6 +1386,13 @@
               <rect x="11" y="15" width="10" height="6" rx="1" /></svg
             >文件结构<small class="push" id="count"></small>
           </h2>
+          <input
+            type="search"
+            id="filterBlocks"
+            placeholder="筛选区块、字段或文件名"
+            aria-label="筛选区块、字段或文件名"
+            maxlength="120"
+          />
           <div id="tree"></div>
         </section>
       </div>
@@ -1808,6 +1958,675 @@
         p + bpp,
       );
     }
+    // 变长容器共用边界检查。遇到损坏时保留已确认的块和未解析尾部。
+    function bounded(reader) {
+      return (ctx) => {
+        const { a, n, d, m, add, warn } = ctx;
+        class Invalid extends Error {}
+        function check(ok, msg = "数据长度异常或文件截断") {
+          if (!ok) throw new Invalid(msg);
+        }
+        function emit(...args) {
+          check(m.blocks.length < 512, "已达到 512 个结构块的展示上限");
+          return add(...args);
+        }
+        try {
+          reader({
+            ...ctx,
+            check,
+            emit,
+            short: (p) => d.getUint16(p, true),
+            long: (p) => d.getUint32(p, true),
+            tri: (p) => a[p] + 256 * a[p + 1] + 65536 * a[p + 2],
+          });
+        } catch (err) {
+          if (!(err instanceof Invalid)) throw err;
+          warn(err.message);
+        }
+        const p = m.blocks.at(-1)?.end || 0;
+        if (p < n)
+          add(
+            p,
+            n,
+            "REST",
+            "剩余字节",
+            "超出已解析结构的范围，可继续查看原始数据。",
+          );
+      };
+    }
+    function readGIF({ a, n, s, m, short, check, emit, f, warn }) {
+      check(n >= 13);
+      m.w = short(6);
+      m.h = short(8);
+      check(m.w && m.h, "画布尺寸无效");
+      const table = (v) => (v & 128 ? 6 << (v & 7) : 0);
+      emit(0, 13, "GIF", "逻辑屏幕", "画布尺寸和全局调色板标志。", [
+        f(0, 6, "版本", s(0, 6)),
+        f(6, 2, "宽度", m.w),
+        f(8, 2, "高度", m.h),
+        f(10, 1, "全局颜色数", table(a[10]) / 3),
+        f(11, 1, "背景索引", a[11]),
+      ]);
+      let p = 13,
+        frames = 0;
+      const size = table(a[10]);
+      check(p + size <= n);
+      if (size) {
+        emit(
+          p,
+          p + size,
+          "GCT",
+          "全局调色板",
+          "每个颜色占 3 字节，顺序为 RGB。",
+          [f(p, size, "颜色数", size / 3)],
+        );
+        p += size;
+      }
+      while (p < n) {
+        const start = p,
+          tag = a[p++];
+        if (tag === 59) {
+          emit(start, p, "END", "结束标记", "3B 标记 GIF 数据流结束。");
+          if (!frames) warn("未找到图像帧");
+          if (p < n) warn("结束标记后还有数据");
+          m.frames = frames;
+          return;
+        }
+        const fields = [];
+        let key, label;
+        if (tag === 44) {
+          check(p + 9 <= n);
+          key = "IMG";
+          label = `第 ${++frames} 帧`;
+          const w = short(p + 4),
+            h = short(p + 6);
+          check(w && h, "帧尺寸无效");
+          fields.push(
+            f(p, 2, "左偏移", short(p)),
+            f(p + 2, 2, "上偏移", short(p + 2)),
+            f(p + 4, 2, "帧宽", w),
+            f(p + 6, 2, "帧高", h),
+          );
+          const len = table(a[p + 8]);
+          p += 9;
+          check(p + len < n);
+          if (len) fields.push(f(p, len, "局部颜色数", len / 3));
+          p += len;
+          fields.push(f(p, 1, "LZW 初始码长", a[p]));
+          p++;
+        } else {
+          check(tag === 33 && p < n, "无法识别 GIF 块");
+          const id = a[p++];
+          key = id === 249 ? "GCE" : "EXT";
+          label =
+            { 249: "图形控制", 255: "应用扩展", 254: "注释" }[id] || "扩展数据";
+          fields.push(f(p - 1, 1, "扩展类型", id));
+          if (id === 249) {
+            check(a[p] === 4 && p + 6 <= n && a[p + 5] === 0);
+            fields.push(
+              f(p + 2, 2, "帧延时", short(p + 2) * 10 + " ms"),
+              f(p + 1, 1, "处置方式", (a[p + 1] >> 2) & 7),
+            );
+          }
+        }
+        const data = p;
+        while (p < n && a[p]) p += 1 + a[p];
+        check(p < n, "GIF 子块缺少结束符");
+        p++;
+        if (key === "IMG")
+          fields.push(f(data, p - data, "块数据", fmt(p - data)));
+        emit(
+          start,
+          p,
+          key,
+          label,
+          key === "IMG"
+            ? "LZW 压缩的颜色索引，按子块存储。预览取色关联首帧。"
+            : "扩展块由类型和以零结尾的数据子块组成。",
+          fields,
+        );
+      }
+      warn("缺少 GIF 结束标记");
+    }
+    function readRIFF({ a, n, s, m, short, long, tri, emit, f, check, warn }) {
+      const wav = m.type === "WAV",
+        end = 8 + long(4);
+      check(end >= 12);
+      if (end !== n) warn("RIFF 声明长度与文件大小不符");
+      emit(0, 12, "RIFF", "容器头", "小端长度不包含开头 8 字节。", [
+        f(0, 4, "签名", "RIFF"),
+        f(4, 4, "声明长度", long(4)),
+        f(8, 4, "类型", s(8, 4)),
+      ]);
+      let frames = 0,
+        bytes = 0,
+        rate = 0,
+        hasData = false;
+      for (let p = 12; p < Math.min(n, end);) {
+        check(p + 8 <= Math.min(n, end));
+        const id = s(p, 4),
+          len = long(p + 4),
+          q = p + 8,
+          r = q + len + (len % 2);
+        check(r <= Math.min(n, end));
+        const fields = [f(p, 4, "块标识", id), f(p + 4, 4, "有效长度", len)];
+        let label = "附加数据";
+        if (wav && id === "fmt ") {
+          check(len >= 16);
+          const code = short(q),
+            hz = long(q + 4),
+            ch = short(q + 2),
+            bits = short(q + 14);
+          rate = long(q + 8);
+          check(hz && ch && rate, "无效音频参数");
+          label = "音频格式";
+          const stride = short(q + 12);
+          if (
+            (code === 1 && [8, 16, 24, 32].includes(bits)) ||
+            (code === 3 && bits === 32)
+          ) {
+            if (stride !== (ch * bits) / 8 || hz * stride !== rate)
+              warn("采样参数与块对齐或字节率不一致");
+            else m.audio = { code, bits, ch, hz, stride };
+          }
+          m.info = [
+            { 1: "PCM", 3: "浮点", 65534: "扩展格式" }[code] || `编码 ${code}`,
+            `${hz} Hz · ${ch} 声道`,
+            `${bits} bit`,
+          ];
+          fields.push(
+            f(q, 2, "编码", m.info[0]),
+            f(q + 2, 2, "声道数", ch),
+            f(q + 4, 4, "采样率", hz),
+            f(q + 8, 4, "字节率", rate),
+            f(q + 12, 2, "块对齐", short(q + 12)),
+            f(q + 14, 2, "采样位数", bits),
+          );
+        } else if (wav && id === "data") {
+          label = "音频数据";
+          bytes += len;
+          hasData = true;
+        } else if (!wav) {
+          let w, h;
+          if (id === "VP8X") {
+            check(len >= 10);
+            w = 1 + tri(q + 4);
+            h = 1 + tri(q + 7);
+            label = "扩展画布";
+            fields.push(
+              f(q, 1, "功能标志", a[q]),
+              f(q + 4, 3, "宽度", w),
+              f(q + 7, 3, "高度", h),
+            );
+          }
+          if (id === "VP8L") {
+            check(len >= 5 && a[q] === 47);
+            const v = long(q + 1);
+            w = 1 + (v & 16383);
+            h = 1 + ((v >>> 14) & 16383);
+            label = "无损图像";
+            fields.push(f(q + 1, 4, "尺寸位域", `${w} × ${h}`));
+            frames++;
+          }
+          if (id === "VP8 ") {
+            check(len >= 10 && s(q + 3, 3) === "\x9d\x01\x2a");
+            w = short(q + 6) & 16383;
+            h = short(q + 8) & 16383;
+            label = "有损图像";
+            fields.push(f(q + 6, 2, "宽度", w), f(q + 8, 2, "高度", h));
+            frames++;
+          }
+          if (id === "ANMF") {
+            check(len >= 16);
+            label = `第 ${++frames} 帧`;
+            fields.push(
+              f(q + 6, 3, "帧宽", tri(q + 6) + 1),
+              f(q + 9, 3, "帧高", tri(q + 9) + 1),
+              f(q + 12, 3, "帧延时", tri(q + 12) + " ms"),
+            );
+          }
+          if (w && !m.w) {
+            m.w = w;
+            m.h = h;
+          }
+        }
+        if (len && fields.length === 2)
+          fields.push(f(q, len, "块数据", fmt(len)));
+        if (len % 2) fields.push(f(r - 1, 1, "对齐填充", a[r - 1]));
+        emit(
+          p,
+          r,
+          id.trim() || "CHNK",
+          label,
+          "RIFF 子块以偶数字节对齐，尾部填充不计入有效长度。",
+          fields,
+        );
+        p = r;
+      }
+      if (wav) {
+        if (!rate || !hasData) warn("缺少 fmt 或 data 块");
+        else {
+          m.info.push(`约 ${(bytes / rate).toFixed(3)} 秒`);
+          if (m.audio && bytes % m.audio.stride)
+            warn("音频数据未对齐到完整采样帧");
+        }
+      } else {
+        m.frames = frames;
+        if (!frames || !m.w || !m.h) warn("缺少有效 WebP 图像数据");
+      }
+    }
+    function readFLAC({ a, n, m, emit, check, f, warn }) {
+      emit(0, 4, "FLAC", "文件签名", "原生 FLAC 音频流。");
+      let p = 4,
+        last = false;
+      while (!last) {
+        check(p + 4 <= n);
+        const kind = a[p] & 127,
+          q = p + 4,
+          len = a[p + 1] * 65536 + a[p + 2] * 256 + a[p + 3];
+        last = !!(a[p] & 128);
+        check(q + len <= n && kind !== 127 && (p !== 4 || kind === 0));
+        const fields = [f(p, 1, "元数据类型", kind), f(p + 1, 3, "长度", len)];
+        if (kind === 0) {
+          check(len === 34);
+          const hz = a[q + 10] * 4096 + a[q + 11] * 16 + (a[q + 12] >> 4),
+            ch = 1 + ((a[q + 12] >> 1) & 7),
+            bits = 1 + ((a[q + 12] & 1) << 4) + (a[q + 13] >> 4),
+            count =
+              (a[q + 13] & 15) * 4294967296 +
+              new DataView(a.buffer, a.byteOffset).getUint32(q + 14);
+          check(hz > 0);
+          m.info = [
+            "FLAC",
+            `${hz} Hz · ${ch} 声道`,
+            `${bits} bit`,
+            count ? (count / hz).toFixed(3) + " 秒" : "时长未知",
+          ];
+          fields.push(
+            f(q, 2, "最小块长", a[q] * 256 + a[q + 1]),
+            f(q + 10, 3, "采样率", hz),
+            f(q + 12, 1, "声道数", ch),
+            f(q + 12, 2, "采样位数", bits),
+            f(q + 13, 5, "总采样数", count),
+          );
+        }
+        emit(
+          p,
+          q + len,
+          ["INFO", "PAD", "APP", "SEEK", "TAGS", "CUE", "PIC"][kind] || "META",
+          [
+            "流信息",
+            "填充",
+            "应用数据",
+            "定位表",
+            "评论标签",
+            "曲目表",
+            "封面",
+          ][kind] || "元数据",
+          "首字节最高位标记最后一个元数据块。流信息中的位域共享字节。",
+          fields,
+        );
+        p = q + len;
+      }
+      if (p < n)
+        emit(p, n, "AUDIO", "压缩音频", "音频帧整体展示，未逐帧解码。", [
+          f(p, n - p, "数据量", fmt(n - p)),
+        ]);
+      else warn("缺少音频帧");
+    }
+    function readZIP({ a, n, m, emit, f, short, long, check, warn }) {
+      let e = n - 22;
+      for (; e >= Math.max(0, n - 65557); e--)
+        if (long(e) === 0x06054b50 && e + 22 + short(e + 20) === n) break;
+      check(e >= Math.max(0, n - 65557), "未找到完整的 ZIP 目录结束记录");
+      const count = short(e + 10),
+        dir = long(e + 16),
+        size = long(e + 12);
+      check(
+        !short(e + 4) &&
+          !short(e + 6) &&
+          short(e + 8) === count &&
+          count !== 65535 &&
+          dir !== 0xffffffff,
+        "暂不支持分卷或 ZIP64",
+      );
+      check(dir + size <= e && count * 46 <= size, "中央目录范围异常");
+      const entries = [],
+        decoder = new TextDecoder();
+      let p = dir;
+      for (let i = 0; i < Math.min(count, 240); i++) {
+        check(
+          p + 46 <= dir + size && long(p) === 0x02014b50,
+          "中央目录记录不完整",
+        );
+        const l = short(p + 28),
+          end = p + 46 + l + short(p + 30) + short(p + 32);
+        check(end <= dir + size);
+        const name =
+          decoder.decode(a.subarray(p + 46, p + 46 + Math.min(l, 300))) +
+          (l > 300 ? "…" : "");
+        entries.push({
+          p,
+          end,
+          name,
+          l,
+          off: long(p + 42),
+          packed: long(p + 20),
+          original: long(p + 24),
+          method: short(p + 10),
+        });
+        p = end;
+      }
+      const names = new Set(entries.map((x) => x.name));
+      const kind = names.has("[Content_Types].xml")
+        ? ["word/document.xml", "xl/workbook.xml", "ppt/presentation.xml"]
+            .map((k, i) => (names.has(k) ? ["DOCX", "XLSX", "PPTX"][i] : null))
+            .find(Boolean)
+        : null;
+      m.info = [
+        kind ? kind + " · ZIP 容器" : "ZIP",
+        `${count} 个目录条目`,
+        `目录 ${fmt(size)}`,
+      ];
+      m.note = "仅检查目录和存储范围，不解压。名称按 UTF-8 显示。";
+      if (count > 240) {
+        warn("目录较大，仅展开前 240 项，文件区合并展示");
+        if (dir) emit(0, dir, "BODY", "文件区", "条目过多，未展开本地文件头。");
+      } else {
+        const sorted = [...entries].sort((x, y) => x.off - y.off);
+        if (sorted[0]?.off > 0 || (!count && dir))
+          emit(
+            0,
+            sorted[0]?.off <= dir ? sorted[0].off : dir,
+            "PRE",
+            "前置数据",
+            "首个文件头之前的内容。",
+          );
+        sorted.forEach(({ off: q, packed, name }, i) => {
+          const stop = sorted[i + 1]?.off ?? dir;
+          check(
+            stop <= dir && q + 30 <= stop && long(q) === 0x04034b50,
+            "本地文件头偏移异常",
+          );
+          const data = q + 30 + short(q + 26) + short(q + 28);
+          check(data + packed <= stop, "压缩数据越界");
+          const fields = [
+            f(q + 6, 2, "标志位", short(q + 6)),
+            f(q + 8, 2, "压缩方法", short(q + 8)),
+            f(q + 26, 2, "名称长度", short(q + 26)),
+          ];
+          if (short(q + 26))
+            fields.push(f(q + 30, short(q + 26), "文件名", name));
+          if (packed) fields.push(f(data, packed, "压缩数据", fmt(packed)));
+          if (data + packed < stop)
+            fields.push(
+              f(
+                data + packed,
+                stop - data - packed,
+                "描述符或间隙",
+                fmt(stop - data - packed),
+              ),
+            );
+          emit(
+            q,
+            stop,
+            "FILE",
+            name || "未命名条目",
+            "本地文件头和存储数据。实际长度取自中央目录。",
+            fields,
+          );
+        });
+      }
+      for (const {
+        p: q,
+        end,
+        l,
+        name,
+        packed,
+        original,
+        method,
+        off,
+      } of entries) {
+        const fields = [
+          f(
+            q + 10,
+            2,
+            "压缩方式",
+            { 0: "存储", 8: "Deflate" }[method] || method,
+          ),
+          f(q + 16, 4, "声明 CRC32", hex(long(q + 16), 8)),
+          f(q + 20, 4, "存储大小", packed),
+          f(q + 24, 4, "原始大小", original),
+          f(q + 42, 4, "本地头偏移", off),
+        ];
+        if (l) fields.push(f(q + 46, l, "文件名", name));
+        emit(
+          q,
+          end,
+          "DIR",
+          name || "目录项",
+          "目录记录给出文件头位置和压缩前后大小。未核验内容 CRC。",
+          fields,
+        );
+      }
+      if (p < e)
+        emit(p, e, "MORE", "其他目录数据", "未展开的目录记录或附加数据。");
+      emit(e, n, "EOCD", "目录结束", "从文件尾找到中央目录入口。", [
+        f(e + 10, 2, "条目总数", count),
+        f(e + 12, 4, "目录大小", size),
+        f(e + 16, 4, "目录偏移", dir),
+        f(e + 20, 2, "注释长度", short(e + 20)),
+      ]);
+    }
+    function readPDF({ s, n, m, emit, check, f, warn }) {
+      check(/^%PDF-\d\.\d/.test(s(0, 8)), "PDF 版本头不完整");
+      const version = s(5, 3);
+      emit(0, 8, "PDF", "版本头", "PDF 文件签名和版本号。", [
+        f(0, 5, "签名", "%PDF-"),
+        f(5, 3, "版本", version),
+      ]);
+      m.info = ["PDF " + version, "索引未定位"];
+      m.note = "仅查看最新索引与文件边界，不渲染文档。";
+      const base = Math.max(8, n - 8192),
+        tail = s(base, n - base),
+        i = tail.lastIndexOf("startxref"),
+        match = i < 0 ? null : /^startxref\s+(\d+)\s+%%EOF/.exec(tail.slice(i));
+      check(match, "文件尾未找到完整的 startxref 与 %%EOF");
+      const pos = base + i,
+        x = Number(match[1]);
+      check(x >= 8 && x < pos, "索引偏移超出正文范围");
+      const classic = s(x, 4) === "xref";
+      if (!classic && !/^\d+\s+\d+\s+obj\b/.test(s(x, 64)))
+        warn("索引位置未发现交叉引用表或对象头");
+      m.info = [
+        "PDF " + version,
+        classic ? "传统交叉引用表" : "交叉引用流候选",
+        `偏移 ${x}`,
+      ];
+      if (x > 8)
+        emit(8, x, "BODY", "文档主体", "间接对象、内容流和可能的历史修订。");
+      emit(
+        x,
+        pos,
+        "XREF",
+        m.info[1],
+        "最新索引到尾部指针之间的区域，可能包含 trailer。",
+        [f(x, Math.min(4, pos - x), "起始标记", s(x, Math.min(4, pos - x)))],
+      );
+      const end = pos + match[0].length;
+      emit(
+        pos,
+        end,
+        "EOF",
+        "尾部指针",
+        "startxref 的值为从文件起点算起的字节偏移。",
+        [
+          f(pos + match[0].indexOf(match[1]), match[1].length, "索引偏移", x),
+          f(end - 5, 5, "结束标记", "%%EOF"),
+        ],
+      );
+      if (end < n) emit(end, n, "TAIL", "尾随数据", "通常是行结束符。");
+    }
+    function readMP4({ d, n, m, s, u, emit, check, f, warn }) {
+      const labels = {
+        ftyp: "文件类型",
+        moov: "影片元数据",
+        mdat: "媒体数据",
+        free: "空闲空间",
+        moof: "影片片段",
+        sidx: "片段索引",
+        wide: "保留空间",
+        skip: "跳过区",
+      };
+      let p = 0,
+        brand = "",
+        tracks = 0;
+      while (p < n) {
+        check(p + 8 <= n);
+        let len = u(p),
+          head = 8;
+        const id = s(p + 4, 4),
+          fields = [f(p, 4, "长度标记", len), f(p + 4, 4, "类型", id)];
+        if (len === 1) {
+          check(p + 16 <= n);
+          head = 16;
+          len = Number(d.getBigUint64(p + 8));
+          fields.push(f(p + 8, 8, "扩展长度", len));
+        } else if (!len) len = n - p;
+        check(len >= head && p + len <= n, "盒子声明长度越界");
+        const q = p + head,
+          end = p + len;
+        if (id === "ftyp") {
+          check(q + 8 <= end);
+          brand = s(q, 4);
+          fields.push(
+            f(q, 4, "主品牌", brand),
+            f(q + 4, 4, "次版本", u(q + 4)),
+          );
+          if (end > q + 8)
+            fields.push(
+              f(
+                q + 8,
+                end - q - 8,
+                "兼容品牌",
+                s(q + 8, Math.min(64, end - q - 8))
+                  .match(/.{1,4}/g)
+                  ?.join(" ") || "—",
+              ),
+            );
+        }
+        if (id === "moov") {
+          for (let t = q; t + 8 <= end && fields.length < 130;) {
+            const sub = s(t + 4, 4),
+              size = u(t) || end - t;
+            if (size < 8 || size > end - t) break;
+            if (sub === "trak") tracks++;
+            fields.push(f(t, size, sub, fmt(size)));
+            t += size;
+          }
+        }
+        emit(
+          p,
+          end,
+          id.trim() || "BOX",
+          Object.hasOwn(labels, id) ? labels[id] : "容器区块",
+          "ISO 基础媒体容器的顶层盒子。长度包含盒子头。",
+          fields,
+        );
+        p = end;
+      }
+      m.info = ["ISO BMFF", `主品牌 ${brand}`, `${m.blocks.length} 个顶层盒子`];
+      m.note = `已识别 ${tracks} 个轨道盒子 · 不解码媒体`;
+      if (!m.blocks.some((b) => b.key === "moov"))
+        warn("未找到影片元数据 moov");
+    }
+    function readGzip({ a, n, m, emit, f, long, short, check, warn }) {
+      check(n >= 10, "GZIP 固定头不足 10 字节");
+      const flags = a[3],
+        time = long(4),
+        end = n - 8;
+      check(a[2] === 8 && !(flags & 224), "不支持的压缩方法或保留位异常");
+      const fields = [
+        f(0, 2, "签名", "1F 8B"),
+        f(2, 1, "压缩方法", "Deflate"),
+        f(3, 1, "标志位", hex(flags)),
+        f(
+          4,
+          4,
+          "修改时间",
+          time ? new Date(time * 1000).toISOString() : "未记录",
+        ),
+        f(8, 1, "附加标志", a[8]),
+        f(9, 1, "操作系统编号", a[9]),
+      ];
+      let p = 10;
+      if (flags & 4) {
+        check(p + 2 <= end);
+        const size = 2 + short(p);
+        check(p + size <= end);
+        fields.push(f(p, size, "扩展区", fmt(size)));
+        p += size;
+      }
+      for (const [bit, label] of [
+        [8, "原始文件名"],
+        [16, "注释"],
+      ])
+        if (flags & bit) {
+          const z = a.indexOf(0, p);
+          check(z >= p && z < end, "头部字符串缺少结束符");
+          fields.push(
+            f(
+              p,
+              z - p + 1,
+              label,
+              String.fromCharCode(...a.subarray(p, Math.min(p + 256, z))) +
+                (z - p > 256 ? "…" : ""),
+            ),
+          );
+          p = z + 1;
+        }
+      if (flags & 2) {
+        check(p + 2 <= end);
+        const ok = (crc(a, 0, p) & 65535) === short(p);
+        fields.push(f(p, 2, "头部 CRC16", ok ? "通过" : "不匹配"));
+        if (!ok) warn("GZIP 头部校验失败");
+        p += 2;
+      }
+      emit(
+        0,
+        p,
+        "HEAD",
+        "压缩流头",
+        "标志位决定是否包含文件名、注释、扩展区或头部校验。",
+        fields,
+      );
+      check(end >= p + 2, "缺少完整的压缩流或文件尾");
+      emit(
+        p,
+        end,
+        "BODY",
+        "压缩区",
+        "按单成员文件划分。串联流的其他头尾会落入此区。",
+        [f(p, end - p, "压缩区大小", fmt(end - p))],
+      );
+      emit(
+        end,
+        n,
+        "TAIL",
+        "末成员尾部",
+        "CRC32 与 ISIZE 描述最后一个成员解压后的数据，长度以 2³² 为模。",
+        [
+          f(end, 4, "声明 CRC32", hex(long(end), 8)),
+          f(end + 4, 4, "ISIZE", long(end + 4)),
+        ],
+      );
+      m.info = [
+        "GZIP · Deflate",
+        `压缩区 ${fmt(end - p)}`,
+        `末成员 ISIZE ${fmt(long(end + 4))}`,
+      ];
+      m.note = "按单成员展示 · 未解压或验证正文 CRC";
+    }
     function setupFormats() {
       registerFormat({
         type: "PNG",
@@ -1840,6 +2659,114 @@
         status: "✓ 已解析 JPEG 分段",
         sample: () => sample("JPEG"),
       });
+      const riff =
+        (kind) =>
+        ({ s }) =>
+          s(0, 4) === "RIFF" && s(8, 4) === kind;
+      const examples = {
+        GZIP: "H4sIAAAAAAAC/3PLzElVcMxLLMnPrVTQVyhJLS5RSEksSVTgchuVGZUZlRmVGXEyAAkFgEQUBQAA",
+        GIF: "R0lGODlhQAAoAIEAAP+vZje5lhIjRAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAAQAAoAAAIwAAFCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatxIEYBHjxxDCvhIUqRGkihNXkTJUmVHli1dRoQZU+ZDmilt3sT5UedOmgFA+nQINECAoRBZGl2K9CeApVCbEn0KtarUhVWzGr2KUKtXrgW9igUrUKxZsGbTXjwaMa3bikwfup3LFmLWhnTp2tWKNa9evGcN+h3McG7YwYQT+i2LGHHXxY0j12UsuXLegZYzX9bMubPnz6BDix5NurTp0wECAgAh+QQBFAADACwKAAYAHQANAIH/r2Y3uZYSI0QAAAAIWQAHCBwgoGDBgQgRAli4MKFAgxAdDmRIMSHEixIpahx4sWNCjSAJdvQoEKTJkSQHmASJEmPJlRRbRnwJc6FMkRNrNkQpUWVNji57wrRosKfCkA4PGj3KEGFAACH5BAEUAAMALBoABgAdAA0Agf+vZje5lhIjRAAAAAhXAAcIHCCgYMGBCBECWLgwoUCDEB0OZEgxIcSLEilqHHixY0KNIAl29CgQpMmRJAeYBIkSY8mVFFtGfAlzoUyDE2s2vPmxJkeUGVdaTOnQpESXEmk2HBgQADs=",
+        WebP: "UklGRqgAAABXRUJQVlA4TJsAAAAvP8AJABcgJk3+1bCu/REIJA7R7O+zg0AgDblEMMTzH/mjwG1s243y8KB8iYlVxZaA+/2oCXIP4rYph80j+j8B+ofrrmVvLWaDut5sUrc2675uWdfbwdXJbr5h/6RhDa7uCL4uAnUAw5qQuJpj4jOrJCZkYkLWJTgp5LykgJeOOSQdYSiKQymCCyUnARxLXiGJJYbHpNbFFs9/BAA=",
+        WAV: "UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA",
+        FLAC: "ZkxhQwAAACIDIAMgAAANAAANAfQA8AAAAyBq0A9H2K1PEgBbIrLKpI94hAAALAwAAABMYXZmNjMuOC4xMDABAAAAFAAAAGVuY29kZXI9TGF2ZjYzLjguMTAw//h0CAADH/cAAABK+A==",
+        MP4: "AAAAHGZ0eXBpc29tAAACAGlzb21pc28ybXA0MQAAAAhmcmVlAAAAK21kYXQAAAGzABAHAAABthBgUYXG2GYI8bbfvwAAwkYXG2GYI8bbfgAAA0Btb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAAKAABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACa3RyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAAKAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAIAAAACAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAACgAAAAAAAEAAAAAAeNtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAADIAAAACAFXEAAAAAAAtaGRscgAAAAAAAAAAdmlkZQAAAAAAAAAAAAAAAFZpZGVvSGFuZGxlcgAAAAGObWluZgAAABR2bWhkAAAAAQAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAABTnN0YmwAAADqc3RzZAAAAAAAAAABAAAA2m1wNHYAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAIAAgAEgAAABIAAAAAAAAAAETTGF2YzYzLjE4LjEwMCBtcGVnNAAAAAAAAAAAAAAAAAAY//8AAABgZXNkcwAAAAADgICATwABAASAgIBBIBEAAAAAAw1AAAAbWAWAgIAvAAABsAEAAAG1iRMAAAEAAAABIADEjYgAzQEEBBRDAAABskxhdmM2My4xOC4xMDAGgICAAQIAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAMNQAAAG1gAAAAYc3R0cwAAAAAAAAABAAAAAQAAAgAAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAEAAAABAAAAFHN0c3oAAAAAAAAAIwAAAAEAAAAUc3RjbwAAAAAAAAABAAAALAAAAGF1ZHRhAAAAWW1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAALGlsc3QAAAAkqXRvbwAAABxkYXRhAAAAAQAAAABMYXZmNjMuOC4xMDA=",
+        ZIP: "UEsDBBQAAAgIAImWnV325Tz2EgAAAA8AAAAKAAAA6K+05piOLnR4dHs2rf3J7m0vli9+2jnt6bolAFBLAwQUAAAACACJlp1drhY6wRMAAABoAQAADgAAAGRhdGEvaGVsbG8udHh0y0jNyclXKM8vyklRyBhl04wNAFBLAQIUABQAAAgIAImWnV325Tz2EgAAAA8AAAAKAAAAAAAAAAAAAACAAQAAAADor7TmmI4udHh0UEsBAhQAFAAAAAgAiZadXa4WOsETAAAAaAEAAA4AAAAAAAAAAAAAAIABOgAAAGRhdGEvaGVsbG8udHh0UEsFBgAAAAACAAIAdAAAAHkAAAAAAA==",
+        PDF: "JVBERi0xLjQKJdPr6eEKMSAwIG9iago8PC9UaXRsZSAoYWJvdXQ6YmxhbmspCi9DcmVhdG9yIChNb3ppbGxhLzUuMCBcKFdpbmRvd3MgTlQgMTAuMDsgV2luNjQ7IHg2NFwpIEFwcGxlV2ViS2l0LzUzNy4zNiBcKEtIVE1MLCBsaWtlIEdlY2tvXCkgSGVhZGxlc3NDaHJvbWUvMTU5LjAuMC4wIFNhZmFyaS81MzcuMzYpCi9Qcm9kdWNlciAoU2tpYS9QREYgbTE1OSkKL0NyZWF0aW9uRGF0ZSAoRDoyMDI2MTIyOTEwNTIxOCswMCcwMCcpCi9Nb2REYXRlIChEOjIwMjYxMjI5MTA1MjE4KzAwJzAwJyk+PgplbmRvYmoKMyAwIG9iago8PC9jYSAxCi9CTSAvTm9ybWFsPj4KZW5kb2JqCjQgMCBvYmoKPDwvRmlsdGVyIC9GbGF0ZURlY29kZQovTGVuZ3RoIDEwMj4+IHN0cmVhbQp4nE2MQQqDQBRD9zlF1oVO4/98nDmB63HjAaR1NQX1/lC0C80i5BGSZF5OURSf6YZ9Mc4NK47GIkR3idsb04NfrPDUWZy7K80NYgrZ38aBd9wWvAbnsiMzM0sMOw4/qKj4AaVrG+0KZW5kc3RyZWFtCmVuZG9iagoyIDAgb2JqCjw8L1R5cGUgL1BhZ2UKL1Jlc291cmNlcyA8PC9Qcm9jU2V0IFsvUERGIC9UZXh0IC9JbWFnZUIgL0ltYWdlQyAvSW1hZ2VJXQovRXh0R1N0YXRlIDw8L0czIDMgMCBSPj4+PgovTWVkaWFCb3ggWzAgMCA2MTIgNzkyXQovQ29udGVudHMgNCAwIFIKL1RhYnMgL1MKL1BhcmVudCA1IDAgUj4+CmVuZG9iago1IDAgb2JqCjw8L1R5cGUgL1BhZ2VzCi9Db3VudCAxCi9LaWRzIFsyIDAgUl0+PgplbmRvYmoKNiAwIG9iago8PC9UeXBlIC9DYXRhbG9nCi9QYWdlcyA1IDAgUgovVmlld2VyUHJlZmVyZW5jZXMgPDwvVHlwZSAvVmlld2VyUHJlZmVyZW5jZXMKL0Rpc3BsYXlEb2NUaXRsZSB0cnVlPj4+PgplbmRvYmoKeHJlZgowIDcKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDE1IDAwMDAwIG4gCjAwMDAwMDA1MDAgMDAwMDAgbiAKMDAwMDAwMDI5MSAwMDAwMCBuIAowMDAwMDAwMzI4IDAwMDAwIG4gCjAwMDAwMDA2ODAgMDAwMDAgbiAKMDAwMDAwMDczNSAwMDAwMCBuIAp0cmFpbGVyCjw8L1NpemUgNwovUm9vdCA2IDAgUgovSW5mbyAxIDAgUj4+CnN0YXJ0eHJlZgo4NTIKJSVFT0YK",
+      };
+      for (const spec of [
+        {
+          type: "GIF",
+          match: ({ s }) => ["GIF87a", "GIF89a"].includes(s(0, 6)),
+          read: readGIF,
+          le: true,
+          mime: "image/gif",
+          pick: compressed("IMG"),
+          status: "已解析 GIF 帧与扩展",
+        },
+        {
+          type: "WebP",
+          match: riff("WEBP"),
+          read: readRIFF,
+          le: true,
+          mime: "image/webp",
+          focus: "VP8",
+          status: "已解析 WebP 结构",
+          pick: (model) => {
+            const block = model.blocks.find((x) =>
+              ["ANMF", "VP8", "VP8L"].includes(x.key),
+            );
+            if (block) select(block);
+          },
+        },
+        {
+          type: "WAV",
+          preview: wavePreview,
+          match: riff("WAVE"),
+          read: readRIFF,
+          le: true,
+          focus: "fmt",
+          status: "已解析音频参数",
+        },
+        {
+          type: "FLAC",
+          match: ({ s }) => s(0, 4) === "fLaC",
+          read: readFLAC,
+          focus: "INFO",
+          status: "已解析流信息",
+        },
+        {
+          type: "MP4",
+          match: ({ s }) =>
+            s(4, 4) === "ftyp" &&
+            /^(isom|iso[2-9]|mp4[12]|avc1|M4[AV] |dash|MSNV|F4V |cmf[cs])$/.test(
+              s(8, 4),
+            ),
+          read: readMP4,
+          status: "已解析媒体容器",
+        },
+        {
+          type: "GZIP",
+          match: ({ a }) => a[0] === 31 && a[1] === 139,
+          read: readGzip,
+          le: true,
+          status: "已按单成员解析头尾",
+        },
+        {
+          type: "ZIP",
+          preview: archivePreview,
+          match: ({ s }) => ["PK\x03\x04", "PK\x05\x06"].includes(s(0, 4)),
+          read: readZIP,
+          le: true,
+          focus: "EOCD",
+          status: "已读取中央目录",
+        },
+        {
+          type: "PDF",
+          match: ({ s }) => s(0, 5) === "%PDF-",
+          read: readPDF,
+          focus: "EOF",
+          status: "已定位文档索引",
+        },
+      ])
+        registerFormat({
+          ...spec,
+          read: bounded(spec.read),
+          sample: () =>
+            load(
+              new File(
+                [
+                  Uint8Array.from(atob(examples[spec.type]), (c, i) => {
+                    if (spec.type !== "WAV" || i < 44) return c.charCodeAt(0);
+                    const t = i - 44;
+                    return Math.round(
+                      128 + 110 * Math.sin(t * 0.18) * Math.sin(t * 0.023) ** 2,
+                    );
+                  }),
+                ],
+                "sample." + spec.type.toLowerCase(),
+              ),
+            ),
+        });
     }
     let a,
       m,
@@ -1877,6 +2804,156 @@
       parent.append(el);
       return el;
     }
+    let syncPreview = null;
+    function archivePreview() {
+      const dirs = m.blocks.filter((x) => x.key === "DIR");
+      if (!dirs.length) return;
+      const files = new Map(
+        m.blocks.filter((x) => x.key === "FILE").map((x) => [x.start, x]),
+      );
+      const panel = document.createElement("div");
+      panel.className = "inspector";
+      $("stage").replaceChildren(panel);
+      node(panel, "strong", `${m.info[0]} · ${m.info[1]}`);
+      const list = node(panel, "div", "", "entries");
+      const rows = new Map();
+      for (const dir of dirs) {
+        const get = (label) => dir.fields.find((x) => x.label === label).value;
+        const local = files.get(get("本地头偏移")),
+          stored = get("存储大小"),
+          original = get("原始大小");
+        const row = button(list, "", () => select(local || dir));
+        node(row, "span", dir.label);
+        node(row, "small", fmt(stored));
+        row.title = `${dir.label} · ${fmt(original)} → ${fmt(stored)}`;
+        rows.set(dir, row);
+        if (local) rows.set(local, row);
+      }
+      let previous;
+      return () => {
+        const row = rows.get(b);
+        if (previous !== row) {
+          previous?.classList.remove("current");
+          row?.classList.add("current");
+          previous = row;
+          if (
+            row &&
+            (row.offsetTop < list.scrollTop ||
+              row.offsetTop + row.offsetHeight >
+                list.scrollTop + list.clientHeight)
+          )
+            list.scrollTop = row.offsetTop;
+        }
+        text(
+          "pixel",
+          row
+            ? row.title.split(" · ").at(-1) + " · 原始 → 存储"
+            : `点击条目定位${files.size ? "本地文件头" : "目录记录"} · 右侧为存储大小`,
+        );
+      };
+    }
+    function wavePreview() {
+      const blocks = m.blocks.filter((x) => x.key === "data");
+      if (!m.audio || blocks.length !== 1 || m.warnings.length) return;
+      const block = blocks[0],
+        data = block.fields.find((x) => x.label === "块数据");
+      if (!data) return;
+      const { stride, ch, hz, code, bits } = m.audio,
+        frames = (data.end - data.start) / stride;
+      if (!Number.isInteger(frames) || frames < 1) return;
+      const view = new DataView(a.buffer, a.byteOffset, a.length),
+        size = bits / 8;
+      function sampleAt(i, channel = 0) {
+        const p = data.start + i * stride + channel * size;
+        if (code === 3) {
+          const v = view.getFloat32(p, true);
+          return Number.isFinite(v) ? v : 0;
+        }
+        if (bits === 8) return (a[p] - 128) / 128;
+        if (bits === 16) return view.getInt16(p, true) / 32768;
+        if (bits === 24)
+          return (
+            (((a[p] << 8) | (a[p + 1] << 16) | (a[p + 2] << 24)) >> 8) / 8388608
+          );
+        return view.getInt32(p, true) / 2147483648;
+      }
+      const panel = document.createElement("div");
+      panel.className = "inspector";
+      $("stage").replaceChildren(panel);
+      node(panel, "strong", `${hz} Hz · ${ch} 声道 · ${bits} bit`);
+      const track = node(panel, "div", "", "waveTrack");
+      const ns = "http://www.w3.org/2000/svg",
+        svg = document.createElementNS(ns, "svg"),
+        path = document.createElementNS(ns, "path");
+      svg.setAttribute("viewBox", "0 0 256 100");
+      svg.setAttribute("preserveAspectRatio", "none");
+      svg.setAttribute("aria-hidden", "true");
+      let lines = "";
+      const step = Math.max(1, Math.ceil(frames / 1000000));
+      for (let j = 0; j < 256; j++) {
+        const from = Math.floor((j * frames) / 256),
+          to = Math.max(from + 1, Math.floor(((j + 1) * frames) / 256));
+        let min = 0,
+          max = 0;
+        for (let i = from; i < to; i += step) {
+          const v = sampleAt(i);
+          min = Math.min(min, v);
+          max = Math.max(max, v);
+        }
+        lines += `M${j + 0.5} ${49 - Math.min(1, max) * 48}V${51 - Math.max(-1, min) * 48}`;
+      }
+      path.setAttribute("d", lines);
+      svg.append(path);
+      track.append(svg);
+      const seek = node(track, "input", "");
+      seek.type = "range";
+      seek.min = 0;
+      seek.max = frames - 1;
+      seek.value = 0;
+      seek.setAttribute("aria-label", "选择采样帧，左右方向键逐帧定位");
+      const jump = () => {
+        const p = data.start + Number(seek.value) * stride;
+        select(block, data, p, p, p + stride);
+      };
+      seek.oninput = jump;
+      seek.onclick = jump;
+      seek.onkeydown = (e) => {
+        if (e.key === "Enter") jump();
+      };
+      node(
+        panel,
+        "div",
+        `声道 1${step > 1 ? " · 抽样" : ""} · ${frames.toLocaleString()} 帧 · ${(frames / hz).toFixed(3)} s`,
+      );
+      return () => {
+        if (pos < data.start || pos >= data.end) {
+          text("pixel", "点击波形定位采样帧，左右键微调");
+          seek.value = 0;
+          seek.setAttribute("aria-valuetext", "起点");
+          return;
+        }
+        const i = Math.floor((pos - data.start) / stride),
+          channel = Math.floor(((pos - data.start) % stride) / size);
+        seek.value = i;
+        const message = `${((i / hz) * 1000).toFixed(3)} ms · 声道 ${channel + 1} · ${sampleAt(i, channel).toFixed(4)}`;
+        text("pixel", message);
+        seek.setAttribute("aria-valuetext", message);
+      };
+    }
+    $("filterBlocks").oninput = () => {
+      if (m) {
+        $("tree").scrollTop = 0;
+        structure();
+      }
+    };
+    $("filterBlocks").onkeydown = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const tree = $("tree");
+        const match = $("filterBlocks").value.trim() && tree.querySelector(".sub");
+        (match || tree.querySelector("button"))?.click();
+      }
+    };
     function structure() {
       for (const id of ["tree", "bar", "legend"]) $(id).replaceChildren();
       const used = new Set();
@@ -1898,19 +2975,24 @@
           tag.style.setProperty("--c", x.color);
           used.add(x.key);
         }
+        const query = $("filterBlocks").value.trim().toLowerCase();
+        const matches = (y) => y.label.toLowerCase().includes(query);
+        if (
+          query &&
+          !`${x.key} ${x.label}`.toLowerCase().includes(query) &&
+          !x.fields.some(matches)
+        )
+          continue;
         const row = button($("tree"), "", go, active);
+        row.title = x.label;
         row.style.setProperty("--c", x.color);
         node(row, "i", "");
         node(row, "code", x.key);
         node(row, "span", x.label);
         node(row, "small", fmt(x.end - x.start));
-        if (x === b)
+        if (x === b || query)
           for (const y of x.fields)
-            if (
-              ["宽度", "高度", "位深", "颜色类型", "每像素位数"].includes(
-                y.label,
-              )
-            ) {
+            if (!query || matches(y)) {
               const sub = button(
                 $("tree"),
                 y.label,
@@ -1920,10 +3002,30 @@
               node(sub, "small", y.value);
             }
       }
-      node($('legend'),'small','文件布局 · 小块已放大','push');
-      for (const id of ['legend','bar']) {const box=$(id), selected=box.querySelector('.on');if(selected){const delta=selected.getBoundingClientRect().left-box.getBoundingClientRect().left;if(delta<0||delta+selected.offsetWidth>box.clientWidth)box.scrollLeft+=delta-box.clientWidth/3}}
+      node($("legend"), "small", "文件布局 · 小块已放大", "push");
+      for (const id of ["legend", "bar"]) {
+        const box = $(id),
+          selected = box.querySelector(".on");
+        if (selected) {
+          const delta =
+            selected.getBoundingClientRect().left -
+            box.getBoundingClientRect().left;
+          if (delta < 0 || delta + selected.offsetWidth > box.clientWidth)
+            box.scrollLeft += delta - box.clientWidth / 3;
+        }
+      }
       const t = $("tree"),
-        active = t.querySelector(".on");
+        active = t.querySelector(".sub.on") || t.querySelector(".on");
+      const visible = t.querySelectorAll("button:not(.sub)").length;
+      text(
+        "count",
+        visible === m.blocks.length
+          ? `${visible} 个区块`
+          : `${visible} / ${m.blocks.length} 个区块`,
+      );
+      if (!visible)
+        node(t, "p", "没有匹配项，清空筛选可查看全部。", "emptyTree");
+      if (!active) return;
       if (
         active.offsetTop < t.scrollTop ||
         active.offsetTop + 40 > t.scrollTop + t.clientHeight
@@ -1942,6 +3044,18 @@
         像素偏移: "从文件开头到像素阵列首字节的距离。",
         分量数: "帧中独立编码的图像分量数量。",
         块类型: "四个 ASCII 字母标识当前块的用途。",
+        采样率:
+          "每秒每个声道采集的样本数。采样帧序号除以采样率，就是相对时间。",
+        块对齐:
+          "PCM 中一个采样帧包含所有声道，帧大小等于声道数乘每个样本的字节数。",
+        字节率: "每秒占用的字节数。未压缩 PCM 的字节率等于采样率乘块对齐。",
+        采样位数: "每个声道单个样本的位数。例如 16 位 PCM 每个样本占 2 字节。",
+        帧延时: "当前帧建议停留的时间。GIF 以百分之一秒存储，WebP 以毫秒存储。",
+        本地头偏移: "从 ZIP 文件起点到对应本地文件头的字节数。",
+        存储大小: "该条目在压缩包中的数据字节数，不含文件头和目录记录。",
+        索引偏移: "PDF 阅读器从这里寻找最新的交叉引用表或索引流。",
+        主品牌: "声明文件遵循的媒体容器规范，不能据此判断视频编码。",
+        "声明 CRC32": "文件内记录的原始数据校验值，未解压复核。",
       }),
     );
     function detail() {
@@ -2098,6 +3212,7 @@
       pos = p;
       lo = l;
       hi = h;
+      syncPreview?.();
       if (changed) structure();
       detail();
       if (y && changed) {
@@ -2152,6 +3267,8 @@
         a = data;
         m = model;
         canvas = null;
+        syncPreview = null;
+        $("filterBlocks").value = "";
         filename = file.name;
         text("name", filename);
         $("name").title = filename;
@@ -2191,6 +3308,17 @@
             (x) => adapter.focus && x.key.startsWith(adapter.focus),
           ) || m.blocks[0],
         );
+        if (!adapter.mime && adapter !== raw) {
+          $("stage").replaceChildren();
+          const info = node($("stage"), "div", "", "facts");
+          for (const [i, line] of (
+            m.info || [m.type, `${m.blocks.length} 个区块`]
+          ).entries())
+            node(info, i ? "div" : "strong", line);
+          text("pixel", m.note || "选择下方结构，查看参数对应的字节");
+          syncPreview = adapter.preview?.();
+          syncPreview?.();
+        }
         if (adapter.mime && m.w > 0 && m.h && !m.warnings.length) {
           if (m.w * m.h > 12000000 || Math.max(m.w, m.h) > 12000) {
             text("stage", "尺寸超过预览限制");
@@ -2224,7 +3352,12 @@
             canvas = c;
             $("stage").replaceChildren(c);
             fit();
-            text("pixel", "点击图像检查像素与数据");
+            text(
+              "pixel",
+              m.frames > 1
+                ? `${m.frames} 帧 · 点击首帧取色`
+                : "点击图像检查像素与数据",
+            );
             function inspect(x, y) {
               adapter.pick?.(m, x, y);
               pixel(x, y);
@@ -2448,8 +3581,8 @@
       );
     $("help").onclick = () =>
       modal(
-        "从一张图片开始",
-        `01   点击文件名查看体积占比。点击区块或字段选择整段，点击字节仅选中 1 B。\n\n02   Ctrl / ⌘ + F 查找 HEX 或 UTF-8。试试 49 48 44 52 或 IHDR。偏移从 0 开始，支持十进制与 0x 前缀，方向键移动光标。\n\n03   U16 和 U32 从光标起读取 2 或 4 个字节，可切换字节序。横线表示剩余字节不足。\n\n04   未压缩 24 / 32 位 BMP 可定位像素。PNG 和 JPEG 取色只跳到首个压缩数据段。JPEG 仅查看分段和基础帧信息。\n\n05   文件上限 32 MiB，复制上限 64 KiB。界面显示首尾字节，JSON 中 end 不含末端。仅保存外观偏好。`,
+        "从示例或本地文件开始",
+        `01   点击文件名查看体积占比。点击区块或字段选择整段，点击字节仅选中 1 B。\n\n02   Ctrl / ⌘ + F 查找 HEX 或 UTF-8。试试 49 48 44 52 或 IHDR。偏移从 0 开始，支持十进制与 0x 前缀，方向键移动光标。\n\n03   U16 和 U32 从光标起读取 2 或 4 个字节，可切换字节序。横线表示剩余字节不足。\n\n04   未压缩 24 / 32 位 BMP 可定位像素。PNG、JPEG、GIF 和 WebP 取色关联首个图像数据块，动画只预览首帧。\n\n05   用结构筛选框查字段名或文件名。常见 PCM 和 32 位浮点 WAV 可点击波形定位采样帧。FLAC 查看音频参数，MP4 查看容器结构。GZIP 按单成员展示。PDF 定位最新索引。ZIP 查看目录和文件区，最多展开 240 项，不解压。Office 文件仅识别常见 ZIP 包结构。\n\n06   文件上限 32 MiB，复制上限 64 KiB。界面显示首尾字节，JSON 中 end 不含末端。仅保存外观偏好。`,
       );
     $("copy").onclick = async () => {
       if (hi - lo > 65536) return toast("选区超过 64 KiB，请选择较小的字段");
