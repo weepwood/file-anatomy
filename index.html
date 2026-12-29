@@ -1,0 +1,2592 @@
+<!doctype html>
+<!-- 视图优先级：字节选区、结构与预览、解释与偏移。主操作为打开文件。间距 4/8/12/16/24，字号 12/14/18，深灰底与薄荷色选区。 -->
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src blob: data:; connect-src 'none'"
+  /><title>文件解剖室 · The Anatomy of a File</title>
+  <meta name="color-scheme" content="light dark" id="scheme" />
+  <script>
+    try {
+      const t = localStorage.getItem("anatomy.theme");
+      if (["dark", "light"].includes(t))
+        document.getElementById("scheme").content = t;
+    } catch {}
+  </script>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --c0: #beaaff;
+      --c1: #72e2be;
+      --c2: #ffc08c;
+      --c3: #88c3ff;
+      --c4: #ffa6d6;
+      --c5: #e7d787;
+      --soft: #1d2229;
+      --selection: #1c3833;
+      --active-text: #101419;
+      --thumb: #687582;
+      --warn: #ffbb81;
+      --paper: #111418;
+      --shadow: 0 2px 6px #0002;
+      --bg: #0c0e11;
+      --surface: #13161a;
+      --line: #292d33;
+      --muted: #9ba5b2;
+      --ink: #edf0f4;
+      --mint: #73e3bf;
+      --mono: Consolas, "Courier New", monospace;
+    }
+    * {
+      box-sizing: border-box;
+      min-width: 0;
+      scrollbar-width: thin;
+      scrollbar-color: #40454f transparent;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font:
+        14px/1.55 system-ui,
+        "Microsoft YaHei",
+        sans-serif;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+      background: transparent;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      padding: 6px 12px;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover {
+      background: #262c32;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    canvas:focus-visible {
+      outline: 2px solid var(--mint);
+      outline-offset: -2px;
+    }
+    option {
+      background: var(--surface);
+    }
+    button,
+    header,
+    .row,
+    h2,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    header {
+      height: 72px;
+      border-bottom: 1px solid var(--line);
+      gap: 12px;
+      padding: 0 3vw;
+    }
+    h1 {
+      font-size: 18px;
+      letter-spacing: 1px;
+    }
+    small,
+    .dim,
+    footer {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    code,
+    .mono,
+    #grid,
+    .bits {
+      font-family: var(--mono);
+    }
+    .push {
+      margin-left: auto;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex: none;
+    }
+    .logo {
+      width: 34px;
+      height: 34px;
+      color: var(--mint);
+    }
+    #open {
+      background: var(--mint);
+      color: #102820;
+      font-weight: 650;
+      border: 0;
+      padding: 8px 16px;
+    }
+    #open:hover {
+      filter: brightness(1.12);
+    }
+    main {
+      width: 94%;
+      max-width: 1680px;
+      margin: 0 auto;
+    }
+    .file {
+      margin: 22px 0 16px;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    #name {
+      font-size: 18px;
+      max-width: 45%;
+      font-weight: 600;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      border: 0;
+      display: block;
+      padding: 0;
+    }
+    #type {
+      background: #18342d;
+      color: var(--mint);
+      font: 600 12px var(--mono);
+      padding: 4px 8px;
+      border-radius: 4px;
+    }
+    #status {
+      color: var(--mint);
+      font-size: 12px;
+    }
+    #status.warn {
+      color: #ffbb81;
+    }
+    #bar {
+      display: flex;
+      height: 12px;
+      gap: 3px;
+      overflow: auto;
+      border-radius: 4px;
+    }
+    #bar button {
+      border: none;
+      background: var(--c);
+      opacity: 0.6;
+      min-width: 9px;
+      padding: 0;
+      border-radius: 2px;
+    }
+    #bar button:hover,
+    #bar .on {
+      opacity: 1;
+      box-shadow: inset 0 0 0 1px white;
+    }
+    .legend {
+      margin: 8px 0 20px;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+    .legend button {
+      font: 12px var(--mono);
+      border: 0;
+      padding: 2px 0;
+      color: var(--muted);
+    }
+    i {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      background: var(--c);
+      flex: none;
+    }
+    .legend .on {
+      color: white;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: clamp(228px, 20vw, 332px) minmax(0, 1fr) clamp(
+          260px,
+          22vw,
+          368px
+        );
+      gap: 14px;
+      height: max(580px, calc(100dvh - 262px));
+    }
+    section,
+    dialog {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    section,
+    .stack {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .stack {
+      gap: 14px;
+    }
+    h2 {
+      margin: 0;
+      padding: 0 16px;
+      min-height: 50px;
+      font-size: 14px;
+      font-weight: 600;
+      border-bottom: 1px solid var(--line);
+    }
+    h2 svg {
+      color: var(--muted);
+    }
+    h2 small {
+      font-weight: 400;
+    }
+    #stage {
+      height: clamp(150px, 21vh, 264px);
+      display: grid;
+      place-items: center;
+      background: repeating-conic-gradient(#181c21 0 25%, #1c2026 0 50%) 0/16px
+        16px;
+      color: var(--muted);
+      text-align: center;
+      padding: 12px;
+      font-size: 12px;
+    }
+    canvas {
+      display: block;
+      max-height: 100%;
+      max-width: 100%;
+      image-rendering: pixelated;
+      cursor: crosshair;
+    }
+    #stage {
+      grid-template-rows: minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr);
+    }
+    #pixel {
+      font-size: 12px;
+      padding: 10px 14px;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+    .grow {
+      flex: 1;
+    }
+    #tree,
+    .scroll {
+      overflow: auto;
+      position: relative;
+    }
+    #tree {
+      padding: 8px;
+    }
+    #tree button,
+    .field {
+      width: 100%;
+      border: 0;
+      text-align: left;
+      font-size: 13px;
+      padding: 10px;
+      gap: 10px;
+    }
+    #tree .on,
+    .field.on {
+      background: #21332f;
+      color: var(--mint);
+    }
+    #tree code {
+      font-size: 14px;
+      font-weight: bold;
+    }
+    #tree small {
+      margin-left: auto;
+      white-space: nowrap;
+    }
+    #tree .sub {
+      font-size: 12px;
+      padding: 6px 12px 6px 30px;
+      color: var(--muted);
+    }
+    #tree .sub.on {
+      color: var(--mint);
+    }
+    .tools {
+      margin-left: auto;
+      display: flex;
+      gap: 6px;
+    }
+    .tools input {
+      font: 12px var(--mono);
+      width: 108px;
+    }
+    .tools button,
+    h2 button,
+    footer button {
+      padding: 5px 8px;
+      font-weight: 400;
+      font-size: 12px;
+    }
+    .hex {
+      background: #111418;
+    }
+    #grid {
+      overflow: auto;
+      flex: 1;
+      padding: 0 12px 8px;
+      outline-offset: -2px;
+    }
+    .line {
+      display: grid;
+      grid-template-columns: 72px repeat(var(--n), minmax(21px, 1fr)) var(
+          --ascii
+        );
+      align-items: center;
+      font-size: 13px;
+      height: 29px;
+      text-align: center;
+      color: #c7ced6;
+      min-width: max-content;
+    }
+    .line.head {
+      height: 40px;
+      position: sticky;
+      top: 0;
+      background: #111418;
+      color: var(--muted);
+      font-size: 12px;
+      z-index: 1;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 6px;
+    }
+    .line > span:first-child {
+      text-align: left;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .line > button {
+      display: block;
+      border: 0;
+      padding: 3px 0;
+      border-radius: 3px;
+      color: var(--c);
+    }
+    .line .selected {
+      background: color-mix(in srgb, var(--c) 16%, transparent);
+    }
+    .line button.cursor,
+    .line button:hover {
+      background: var(--c);
+      color: #101419;
+    }
+    .ascii {
+      text-align: left;
+      padding-left: 12px;
+      white-space: pre;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .ascii b {
+      font-weight: 400;
+    }
+    .ascii .mark {
+      color: var(--mint);
+      background: #244338;
+    }
+    .pages {
+      padding: 10px 14px;
+      border-top: 1px solid var(--line);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .pages button {
+      padding: 4px 10px;
+    }
+    .info {
+      padding: 16px;
+    }
+    .info strong {
+      font-size: 18px;
+    }
+    .info p,
+    dialog p {
+      font-size: 13px;
+      color: #bbc3ce;
+      line-height: 1.8;
+      margin: 10px 0 14px;
+    }
+    .range {
+      font: 12px var(--mono);
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+    .field {
+      border-top: 1px solid var(--line);
+      border-radius: 0;
+      padding: 9px 16px;
+    }
+    .field code {
+      margin-left: auto;
+      overflow-wrap: anywhere;
+      text-align: right;
+    }
+    .byte {
+      padding: 14px 16px;
+    }
+    .num {
+      font: 600 24px var(--mono);
+      color: var(--mint);
+    }
+    .bits {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      gap: 4px;
+      margin: 12px 0;
+    }
+    .bits span {
+      background: #21262c;
+      color: var(--muted);
+      text-align: center;
+      border-radius: 4px;
+      padding: 5px 0;
+    }
+    .bits .one {
+      color: var(--mint);
+      background: #204036;
+    }
+    footer {
+      padding: 14px 0;
+    }
+    dialog {
+      max-width: min(460px, 90vw);
+      padding: 24px;
+      overflow-wrap: anywhere;
+      color: var(--ink);
+    }
+    dialog::backdrop {
+      background: #0009;
+    }
+    #toast {
+      position: fixed;
+      bottom: 32px;
+      left: 50%;
+      transform: translateX(-50%);
+      border-radius: 8px;
+      background: var(--ink);
+      color: var(--bg);
+      padding: 10px 18px;
+      z-index: 3;
+    }
+    body.drop::after {
+      position: fixed;
+      inset: 12px;
+      content: "松开以读取文件";
+      display: grid;
+      place-items: center;
+      background: #0b1c19ed;
+      color: var(--mint);
+      border: 2px dashed;
+      border-radius: 14px;
+      font-size: 24px;
+      pointer-events: none;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 1050px) {
+      .layout {
+        grid-template-columns: 240px minmax(0, 1fr);
+        height: auto;
+      }
+      .layout > :not(:last-child) {
+        height: 620px;
+      }
+      .right {
+        grid-column: 1/-1;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        align-items: start;
+      }
+      .english {
+        display: none;
+      }
+    }
+    @media (max-width: 740px) {
+      .layout,
+      .right {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .layout > :first-child {
+        height: auto;
+      }
+      .layout > .hex {
+        height: 480px;
+      }
+      #tree {
+        max-height: 240px;
+      }
+      .file {
+        gap: 8px;
+        margin-top: 14px;
+      }
+      .file .push {
+        margin-left: 0;
+      }
+      header {
+        gap: 6px;
+        height: 60px;
+      }
+      h1 {
+        font-size: 15px;
+      }
+      .logo {
+        width: 26px;
+      }
+      #open,
+      select {
+        font-size: 12px;
+        padding: 8px;
+      }
+      .legend {
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+      .legend small,
+      footer .push {
+        display: none;
+      }
+      .line {
+        grid-template-columns: 63px repeat(var(--n), minmax(22px, 1fr)) var(
+            --ascii
+          );
+      }
+      #name {
+        max-width: 62%;
+      }
+      h2 {
+        padding: 0 12px;
+      }
+      .tools input {
+        width: 88px;
+      }
+      .tools {
+        gap: 4px;
+      }
+      #stage {
+        height: 180px;
+      }
+      .right {
+        gap: 14px;
+      }
+      footer {
+        flex-wrap: wrap;
+      }
+    }
+    :root:has(#scheme[content="dark"]) {
+      color-scheme: dark;
+    }
+    :root:has(#scheme[content="light"]) {
+      color-scheme: light;
+    }
+    :root:has(#scheme[content="light"]),
+    :root[data-light] {
+      --bg: #f2f5f8;
+      --surface: #fff;
+      --paper: #fff;
+      --ink: #162335;
+      --line: #dbe2e9;
+      --muted: #526477;
+      --mint: #006b57;
+      --soft: #edf2f6;
+      --selection: #dcf4ec;
+      --active-text: white;
+      --thumb: #778597;
+      --warn: #934900;
+      --c0: #6441af;
+      --c1: #006653;
+      --c2: #914208;
+      --c3: #215ea6;
+      --c4: #9e326c;
+      --c5: #765600;
+      --shadow: 0 2px 4px #14283b06, 0 6px 18px #14283b04;
+    }
+    * {
+      scrollbar-color: var(--thumb) transparent;
+    }
+    header {
+      background: var(--surface);
+      height: 64px;
+    }
+    header h1 {
+      white-space: nowrap;
+    }
+    .english {
+      letter-spacing: 0.09em;
+    }
+    section,
+    dialog {
+      box-shadow: var(--shadow);
+    }
+    .hex,
+    .line.head {
+      background: var(--paper);
+    }
+    .line,
+    .legend .on {
+      color: var(--ink);
+    }
+    .line button.cursor,
+    .line button:hover,
+    #open {
+      color: var(--active-text);
+    }
+    .line .selected {
+      background: color-mix(in srgb, var(--c) 12%, var(--paper));
+    }
+    .line button.cursor {
+      outline: 1px solid var(--c);
+      outline-offset: 1px;
+    }
+    .line:not(.head):hover,
+    .bits span,
+    button:hover,
+    select:hover,
+    #themes,
+    .pages {
+      background: var(--soft);
+    }
+    .line.head,
+    .pages {
+      font-variant-numeric: tabular-nums;
+    }
+    .info p,
+    dialog p {
+      color: var(--muted);
+    }
+    #tree .on,
+    .field.on,
+    #type,
+    .bits .one,
+    .ascii .mark {
+      background: var(--selection);
+    }
+    #tree .on:not(.sub),
+    .field.on {
+      box-shadow: inset 3px 0 var(--mint);
+    }
+    #stage {
+      background: repeating-conic-gradient(var(--soft) 0 25%, var(--bg) 0 50%)
+        0/16px 16px;
+    }
+    #stage canvas {
+      border-radius: 5px;
+    }
+    #status.warn {
+      color: var(--warn);
+    }
+    .file {
+      margin: 16px 0 12px;
+    }
+    .legend {
+      margin: 8px 0 14px;
+    }
+    #bar {
+      height: 16px;
+      padding: 2px 0;
+    }
+    #bar button {
+      opacity: 0.72;
+    }
+    #bar .on {
+      box-shadow: 0 0 0 1px var(--ink);
+      opacity: 1;
+    }
+    #themes {
+      display: flex;
+      padding: 3px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+    }
+    #themes button {
+      padding: 6px 8px;
+      border: 0;
+      color: var(--muted);
+    }
+    #themes [aria-pressed="true"] {
+      background: var(--surface);
+      box-shadow: 0 1px 4px #0002;
+      color: var(--mint);
+    }
+    #themes svg {
+      width: 16px;
+      height: 16px;
+    }
+    .tools input {
+      background: var(--bg);
+    }
+    .tools button,
+    #save,
+    #copy,
+    #help {
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .tools button:hover,
+    #save:hover,
+    #copy:hover,
+    #help:hover {
+      border-color: var(--mint);
+      color: var(--mint);
+    }
+    #search {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--line);
+      font-size: 12px;
+    }
+    #search input {
+      flex: 1;
+    }
+    #search button,
+    #search select {
+      padding: 6px 8px;
+    }
+    #context {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--mint);
+      font-weight: 600;
+    }
+    #numbers {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font: 12px var(--mono);
+      margin-top: 10px;
+      gap: 6px;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+    }
+    #numbers select {
+      font: 12px system-ui;
+      padding: 3px;
+    }
+    .info {
+      padding: 14px 16px;
+    }
+    .info p {
+      margin: 6px 0 10px;
+    }
+    .field {
+      padding: 8px 16px;
+    }
+    .layout {
+      height: max(605px, calc(100dvh - 236px));
+    }
+    #tree button {
+      gap: 7px;
+    }
+    #tree button span {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    #tree button code {
+      flex: none;
+    }
+    #tree small {
+      flex: none;
+    }
+    #intro {
+      white-space: pre-line;
+    }
+    dialog {
+      overflow: auto;
+      max-height: 80dvh;
+    }
+    .range {
+      font-size: 12px;
+    }
+    #status {
+      overflow-wrap: anywhere;
+    }
+    #notice {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      margin-bottom: 12px;
+      padding: 10px 14px;
+      font-size: 13px;
+      color: var(--warn);
+      background: var(--surface);
+    }
+    #notice summary {
+      cursor: pointer;
+    }
+    #notice p {
+      color: var(--ink);
+      margin: 6px 0;
+    }
+    #goSearch {
+      padding: 6px;
+    }
+    #goSearch svg {
+      width: 15px;
+      height: 15px;
+    }
+    #themes button:focus-visible,
+    #grid:focus-visible {
+      outline: 2px solid var(--mint);
+      outline-offset: -2px;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      button,
+      select {
+        transition:
+          background-color 0.15s,
+          border-color 0.15s,
+          color 0.15s;
+      }
+      button:active {
+        transform: translateY(1px);
+      }
+    }
+    @media (max-width: 1050px) {
+      .layout {
+        height: auto;
+      }
+      .right > .grow {
+        max-height: 450px;
+      }
+    }
+    @media (max-width: 740px) {
+      header {
+        height: auto;
+        min-height: 60px;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 10px 3%;
+      }
+      #themes button {
+        padding: 6px;
+      }
+      #themes svg {
+        width: 14px;
+        height: 14px;
+      }
+      #themes {
+        padding: 2px;
+      }
+      #open svg {
+        display: none;
+      }
+      header select {
+        width: 78px;
+        padding: 7px 3px;
+      }
+      #open {
+        padding: 8px;
+      }
+      #name {
+        font-size: 16px;
+      }
+      .file {
+        margin: 12px 0;
+      }
+      .file #status {
+        order: 4;
+      }
+      .file #save {
+        order: 5;
+        margin-left: auto;
+      }
+      .file #size {
+        margin-right: auto;
+      }
+      #search {
+        flex-wrap: wrap;
+      }
+      #search input {
+        min-width: 84px;
+      }
+      #context {
+        max-width: 36%;
+      }
+      .pages {
+        gap: 5px;
+        padding: 8px;
+      }
+      .pages button {
+        padding: 4px 8px;
+      }
+      .right > .grow {
+        max-height: none;
+      }
+      .layout > .hex {
+        height: 530px;
+      }
+      #tree {
+        max-height: 215px;
+      }
+      .legend {
+        gap: 8px;
+      }
+      .tools input {
+        width: 84px;
+      }
+      .line > button {
+        font-size: 14px;
+      }
+      #toast {
+        width: max-content;
+        max-width: 90vw;
+      }
+    }
+    @media (max-width: 390px) {
+      header {
+        display: grid;
+        grid-template-columns: 24px 1fr auto auto;
+      }
+      #themes {
+        grid-row: 1;
+        grid-column: 3/5;
+        justify-self: end;
+      }
+      header select {
+        grid-column: 1/3;
+        width: 100%;
+      }
+      #open {
+        grid-column: 3/5;
+        justify-content: center;
+      }
+      #open svg {
+        display: block;
+      }
+    }
+    .file #status {
+      margin-left: auto;
+    }
+    .file #save {
+      white-space: nowrap;
+    }
+    #bar button:not(.on) {
+      opacity: 0.52;
+    }
+    .line button:not(.cursor, .selected, :hover) {
+      color: color-mix(in srgb, var(--ink) 78%, var(--c));
+    }
+    .line button.selected {
+      font-weight: 600;
+    }
+    .line:not(.head):has(.cursor) > span:first-child {
+      font-weight: bold;
+      color: var(--mint);
+    }
+    .line .ascii {
+      border-left: 1px solid var(--line);
+    }
+    .legend {flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+    .legend > * {flex:none;white-space:nowrap}
+    .legend button {gap:6px}
+    .legend button.on {text-decoration:underline;text-underline-offset:3px}
+    .legend .on {
+      color: var(--mint);
+      font-weight: 700;
+    }
+    #name {
+      font-family: var(--mono);
+      letter-spacing: -0.035em;
+    }
+    #tree .sub {
+      border-left: 1px solid var(--line);
+      margin-left: 14px;
+      width: calc(100% - 14px);
+      padding-left: 14px;
+      border-radius: 0;
+    }
+    #tree .sub.on {
+      border-color: var(--mint);
+    }
+    .info .explanation {
+      background: var(--soft);
+      padding: 9px 12px;
+      font-size: 12px;
+      border-radius: 7px;
+      margin: 8px 0 0;
+      color: var(--ink);
+    }
+    .info .explanation code {
+      display: block;
+      color: var(--mint);
+      margin-bottom: 3px;
+    }
+    #numbers {
+      flex-wrap: wrap;
+    }
+    .mobileNav {
+      display: none;
+    }
+    #bar {
+      scrollbar-width: none;
+    }
+    .file #status.warn {
+      font-weight: 600;
+    }
+    #grid:focus-visible {
+      outline: 1px solid var(--mint);
+    }
+    .pages {
+      gap: 12px;
+    }
+    #context {
+      flex-shrink: 1;
+    }
+    #page {
+      white-space: nowrap;
+    }
+    #notice {
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 1050px) {
+      .mobileNav {
+        display: flex;
+        position: sticky;
+        top: 0;
+        z-index: 3;
+        gap: 4px;
+        background: var(--bg);
+        padding: 6px 0;
+      }
+      .mobileNav button {
+        flex: 1;
+        justify-content: center;
+        font-size: 12px;
+        padding: 8px 2px;
+        background: var(--surface);
+      }
+      .mobileNav button:hover,
+      .mobileNav button[aria-current="true"] {
+        color: var(--mint);
+        border-color: var(--mint);
+      }
+      .layout > *,
+      #treePanel,
+      .right > section {
+        scroll-margin-top: 56px;
+      }
+      .legend {
+        margin-bottom: 2px;
+      }
+      .file #status {
+        margin-left: 0;
+      }
+      .file #save {
+        margin-left: auto;
+      }
+      .right > .grow {
+        max-height: none;
+      }
+      .right {
+        align-items: stretch;
+      }
+    }
+    @media (min-width: 741px) and (max-width: 1050px) {
+      .right {
+        align-items: start;
+      }
+      .mobileNav button:first-child {
+        display: none;
+      }
+    }
+    @media (max-width: 740px) {
+      .file #status {
+        flex-basis: 55%;
+      }
+      .pages {
+        gap: 6px;
+      }
+      #page {
+        font-size: 11px;
+      }
+      #context {
+        max-width: 35%;
+      }
+      .file #name {
+        max-width: 55%;
+      }
+      #stage {
+        height: 170px;
+      }
+      .right > .grow {
+        flex: none;
+      }
+      .layout > .hex {
+        height: clamp(420px, 70dvh, 620px);
+      }
+    }
+    @media (max-width: 420px) {
+      header {
+        flex-wrap: wrap;
+      }
+      .layout h2 {
+        gap: 6px;
+      }
+      .hex h2 > svg {
+        display: none;
+      }
+      .tools {
+        flex-shrink: 0;
+      }
+    }
+  </style>
+  <header>
+    <svg class="logo" viewBox="0 0 32 32">
+      <path d="M16 2 30 10 16 18 2 10Z M2 16l14 8 14-8M2 22l14 8 14-8" />
+      <path d="m10 10 6-3 6 3-6 3Z" fill="currentColor" />
+    </svg>
+    <h1>文件解剖室</h1>
+    <small class="english mono">THE ANATOMY OF A FILE</small
+    ><select id="examples" class="push" aria-label="载入示例">
+      <option value="">内置示例</option>
+    </select>
+    <div id="themes" role="group" aria-label="外观">
+      <button data-mode="light" aria-label="浅色" title="浅色">
+        <svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4" />
+          <path
+            d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"
+          />
+        </svg>
+      </button>
+      <button data-mode="dark" aria-label="深色" title="深色">
+        <svg viewBox="0 0 24 24">
+          <path d="M20.5 14a9 9 0 0 1-11-11 9 9 0 1 0 11 11Z" />
+        </svg>
+      </button>
+      <button data-mode="auto" aria-label="跟随系统" title="跟随系统">
+        <svg viewBox="0 0 24 24">
+          <rect x="2" y="4" width="20" height="13" rx="2" />
+          <path d="M12 17v4m-4 0h8" />
+        </svg>
+      </button>
+    </div>
+    <button id="open">
+      <svg viewBox="0 0 24 24">
+        <path d="M3 19V5h7l2 3h9v11H3Zm9-3v-6m-3 3 3-3 3 3" /></svg
+      >打开文件</button
+    ><input type="file" hidden id="pick" />
+  </header>
+  <main>
+    <div class="file row">
+      <button id="name" aria-label="查看文件信息"></button
+      ><span id="type"></span><small id="size"></small
+      ><span class="push" role="status" id="status"></span
+      ><button id="save" style="font-size: 12px">导出结构</button>
+    </div>
+    <details id="notice" hidden>
+      <summary id="issues"></summary>
+      <div id="reasons"></div>
+    </details>
+    <div id="bar"></div>
+    <div class="legend row" id="legend"></div>
+    <nav class="mobileNav" aria-label="快速定位">
+      <button data-target=".layout">预览</button
+      ><button data-target="#treePanel">结构</button
+      ><button data-target=".hex">字节</button
+      ><button data-target=".right">字段</button
+      ><button data-target=".right>section:last-child">检查器</button>
+    </nav>
+    <div class="layout">
+      <div class="stack">
+        <section>
+          <h2>
+            <svg viewBox="0 0 24 24">
+              <rect x="3" y="3" width="18" height="18" rx="3" />
+              <circle cx="9" cy="9" r="2" />
+              <path d="m4 18 5-5 3 3 4-5 5 6" /></svg
+            >图像预览<small class="push mono" id="dims"></small>
+          </h2>
+          <div id="stage"></div>
+          <div id="pixel"></div>
+        </section>
+        <section class="grow" id="treePanel">
+          <h2>
+            <svg viewBox="0 0 24 24">
+              <path d="M5 4v14h6M5 9h6" />
+              <rect x="11" y="6" width="10" height="6" rx="1" />
+              <rect x="11" y="15" width="10" height="6" rx="1" /></svg
+            >文件结构<small class="push" id="count"></small>
+          </h2>
+          <div id="tree"></div>
+        </section>
+      </div>
+      <section class="hex">
+        <h2>
+          <svg viewBox="0 0 24 24">
+            <path d="M5 4h14v16H5zM5 9h14M5 14h14M12 4v16" /></svg
+          >字节视图
+          <form class="tools" id="jump">
+            <button
+              id="goSearch"
+              aria-expanded="false"
+              aria-controls="search"
+              type="button"
+              title="查找字节 (Ctrl+F)"
+              aria-label="查找字节"
+            >
+              <svg viewBox="0 0 24 24">
+                <circle cx="10" cy="10" r="7" />
+                <path d="m15 15 6 6" />
+              </svg>
+            </button>
+            <input
+              id="offset"
+              placeholder="偏移 / 0x10"
+              aria-label="偏移量，十进制或 0x 十六进制"
+            /><button>跳转</button>
+          </form>
+        </h2>
+        <form id="search" hidden>
+          <select id="format" aria-label="查找方式">
+            <option>HEX</option>
+            <option>UTF-8</option></select
+          ><input
+            id="query"
+            aria-label="查找内容"
+            placeholder="49 48 44 52"
+            maxlength="512"
+          /><button type="button" id="backward" aria-label="上一个匹配">
+            ↑</button
+          ><button>查找下一个</button
+          ><button type="button" id="closeSearch" aria-label="关闭查找">
+            ×
+          </button>
+        </form>
+        <div id="grid" tabindex="0" aria-label="十六进制字节，方向键移动"></div>
+        <div class="pages row">
+          <span id="context" aria-live="polite"></span><span id="page"></span
+          ><button class="push" id="prev" aria-label="上一页">‹</button
+          ><button id="next" aria-label="下一页">›</button>
+        </div>
+      </section>
+      <div class="stack right">
+        <section class="grow">
+          <h2>
+            <svg viewBox="0 0 24 24">
+              <path d="M3 6h18M3 12h18M3 18h18" />
+              <circle cx="8" cy="6" r="2" fill="var(--surface)" />
+              <circle cx="16" cy="12" r="2" fill="var(--surface)" /></svg
+            >字段解析<button class="push" id="copy">复制 HEX</button>
+          </h2>
+          <div class="scroll" id="details"></div>
+        </section>
+        <section>
+          <h2>
+            <svg viewBox="0 0 24 24">
+              <path d="M4 5h4v14H4zM13 5v14m5-14h3v14h-3z" /></svg
+            >字节检查器<small class="push mono" id="addr"></small>
+          </h2>
+          <div class="byte">
+            <div id="byte"></div>
+            <div id="numbers">
+              <select id="endian" aria-label="字节序">
+                <option value="be">大端</option>
+                <option value="le">小端</option></select
+              ><span id="u16"></span><span id="u32"></span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+    <footer>
+      <svg viewBox="0 0 24 24">
+        <path d="m12 2 8 3v7q0 6-8 10-8-4-8-10V5Z M8 12l3 3 5-6" /></svg
+      >仅在本机解析 · 可直接拖入文件<span
+        class="push mono"
+        id="supported"
+      ></span
+      ><button id="help">使用指南</button>
+    </footer>
+  </main>
+  <dialog id="modal">
+    <strong id="title"></strong>
+    <p id="intro"></p>
+    <form method="dialog"><button class="push">关闭</button></form>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <script>
+    "use strict";
+    const $ = (id) => document.getElementById(id),
+      hex = (v, n = 2) => v.toString(16).toUpperCase().padStart(n, "0"),
+      addr = (v) => "0x" + hex(v, 8),
+      colors = Array.from({ length: 6 }, (_, i) => `var(--c${i})`);
+    const os = matchMedia("(prefers-color-scheme: dark)");
+    function theme(mode) {
+      const auto = !["light", "dark"].includes(mode);
+      $("scheme").content = auto ? "light dark" : mode;
+      document.documentElement.toggleAttribute(
+        "data-light",
+        auto ? !os.matches : mode === "light",
+      );
+      document.documentElement.style.colorScheme = $("scheme").content;
+      for (const btn of $("themes").children) {
+        btn.setAttribute(
+          "aria-pressed",
+          btn.dataset.mode === (auto ? "auto" : mode),
+        );
+        if (btn.dataset.mode === "auto")
+          btn.title = `跟随系统（当前${os.matches ? "深色" : "浅色"}）`;
+      }
+    }
+    function syncTheme() {
+      theme($("scheme").content);
+    }
+    syncTheme();
+    os.addEventListener("change", syncTheme);
+    window.addEventListener("storage", (e) => {
+      if (e.key === "anatomy.theme" || e.key === null) theme(e.newValue);
+    });
+    $("themes").onclick = (e) => {
+      const mode = e.target.closest("button")?.dataset.mode;
+      if (!mode) return;
+      theme(mode);
+      try {
+        if (mode === "auto") localStorage.removeItem("anatomy.theme");
+        else localStorage.setItem("anatomy.theme", mode);
+      } catch {
+        toast("浏览器限制存储，外观仅在本次生效");
+      }
+    };
+    // 格式入口。match 只读取签名，read 用 add 和 f 声明连续的半开区间。可选 mime、sample、focus 和 pick 控制预览与示例。
+    const formats = new Map();
+    function registerFormat(spec) {
+      if (
+        formats.has(spec.type) ||
+        !spec.type ||
+        typeof spec.match !== "function" ||
+        typeof spec.read !== "function"
+      )
+        throw Error("格式定义无效或名称重复");
+      formats.set(spec.type, spec);
+      if (spec.sample) $("examples").add(new Option(spec.type, spec.type));
+      text("supported", [...formats.keys(), "RAW"].join(" / ") + " · 32 MiB");
+    }
+    const raw = {
+      type: "RAW",
+      status: "原始字节模式",
+      read: ({ add, n }) =>
+        add(
+          0,
+          n,
+          "RAW",
+          "原始字节",
+          "尚未识别此格式。可搜索文本或十六进制序列，使用偏移量和方向键定位。",
+        ),
+    };
+    function compressed(key) {
+      return (model) => {
+        const block = model.blocks.find(
+          (t) => t.key === key && t.fields.some((y) => y.label === "块数据"),
+        );
+        if (block)
+          select(
+            block,
+            block.fields.find((y) => y.label === "块数据"),
+          );
+      };
+    }
+    let adapter;
+    const crcTable = Uint32Array.from({ length: 256 }, (_, v) => {
+      for (let i = 0; i < 8; i++) v = (v >>> 1) ^ (v & 1 ? 0xedb88320 : 0);
+      return v;
+    });
+    function crc(a, l, r) {
+      let c = -1;
+      for (; l < r; l++) c = (c >>> 8) ^ crcTable[(c ^ a[l]) & 255];
+      return (c ^ -1) >>> 0;
+    }
+    function parse(a) {
+      const d = new DataView(a.buffer, a.byteOffset, a.length),
+        n = a.length,
+        u = (p, le = false) => d.getUint32(p, le),
+        s = (p, k) => String.fromCharCode(...a.subarray(p, p + k));
+      const palette = new Map(),
+        m = { type: "RAW", blocks: [], warnings: [] },
+        add = (start, end, key, label, desc, fields = []) => {
+          if (!palette.has(key))
+            palette.set(key, colors[palette.size % colors.length]);
+          const b = {
+            start,
+            end,
+            key,
+            label,
+            desc,
+            fields,
+            color: palette.get(key),
+          };
+          m.blocks.push(b);
+          return b;
+        },
+        f = (start, len, label, value) => ({
+          start,
+          end: start + len,
+          label,
+          value,
+        }),
+        warn = (t) => {
+          if (m.warnings.length < 12) m.warnings.push(t);
+        };
+      if (!n) throw Error("文件为空，没有可读取的字节");
+      const ctx = { a, d, n, s, u, m, add, f, warn };
+      const handler =
+        [...formats.values()].find((spec) => spec.match(ctx)) || raw;
+      m.type = handler.type;
+      handler.read(ctx);
+      let boundary = 0;
+      for (const block of m.blocks) {
+        if (
+          !Number.isInteger(block.end) ||
+          block.start !== boundary ||
+          block.end <= boundary ||
+          block.end > n ||
+          block.fields.some(
+            (y) =>
+              !Number.isInteger(y.start) ||
+              !Number.isInteger(y.end) ||
+              y.start < boundary ||
+              y.end > block.end ||
+              y.end <= y.start,
+          )
+        )
+          throw Error("解析器返回了无效区间");
+        boundary = block.end;
+      }
+      if (boundary !== n) throw Error("未覆盖全部字节");
+      return m;
+    }
+    function readPNG({ a, d, n, s, u, m, add, f, warn }) {
+      add(
+        0,
+        8,
+        "SIGN",
+        "文件签名",
+        "固定的 8 个字节标识 PNG。第 2 到第 4 个字节是字母 PNG，后面包含换行和控制字符。",
+      );
+      let p = 8,
+        done = false,
+        idat = false,
+        ihdr = false;
+      while (p < n && !done) {
+        if (m.blocks.length >= 1500) {
+          warn("分块过多，剩余内容按原始字节显示");
+          break;
+        }
+        if (n - p < 12) {
+          warn("块头或校验字段不完整");
+          break;
+        }
+        const len = u(p),
+          k = s(p + 4, 4),
+          q = p + 8,
+          e = q + len;
+        if (e + 4 > n) {
+          warn("数据块长度超出文件，可能已截断");
+          break;
+        }
+        const ok = crc(a, p + 4, e) === u(e),
+          fields = [f(p, 4, "数据长度", len + " B"), f(p + 4, 4, "块类型", k)];
+        if (!ok) warn(k + " 校验失败");
+        if (!/^[A-Za-z]{4}$/.test(k)) warn("非法块类型");
+        let [label, desc] = {
+          IHDR: [
+            "图像头",
+            "定义画布尺寸、位深和颜色类型。多字节整数按大端序存储，高位字节在前。",
+          ],
+          IDAT: [
+            "图像数据",
+            "各 IDAT 的数据依次拼成 zlib 流。解压并逆向处理逐行滤波后才能恢复像素，单个像素没有固定文件偏移。",
+          ],
+          IEND: ["结束标记", "数据长度应为零。此块标记 PNG 数据流的终点。"],
+          PLTE: ["调色板", "每三个字节依次表示一组红、绿、蓝分量。"],
+          tEXt: ["文本信息", "包含关键词和由空字节分隔的文本。"],
+          pHYs: ["像素密度", "记录横纵方向每个单位包含的像素数量。"],
+          sRGB: ["色彩空间", "指定标准 RGB 色彩空间和渲染意图。"],
+        }[k] || ["扩展块", "此处显示块边界、原始数据及 CRC 校验结果。"];
+        if (p === 8 && k !== "IHDR") warn("首块应为 IHDR");
+        if (k === "IHDR" && len === 13) {
+          if (ihdr) warn("重复图像头");
+          ihdr = true;
+          m.w = u(q);
+          m.h = u(q + 4);
+          fields.push(
+            f(q, 4, "宽度", m.w + " px"),
+            f(q + 4, 4, "高度", m.h + " px"),
+            f(q + 8, 1, "位深", a[q + 8] + " bit"),
+            f(
+              q + 9,
+              1,
+              "颜色类型",
+              { 0: "灰度", 2: "RGB", 3: "索引色", 4: "灰度 + α", 6: "RGBA" }[
+                a[q + 9]
+              ] || "未知",
+            ),
+            f(q + 10, 1, "压缩方法", a[q + 10] || "Deflate"),
+            f(q + 11, 1, "滤波方法", a[q + 11] || "自适应"),
+            f(q + 12, 1, "隔行扫描", ["无", "Adam7"][a[q + 12]] || "未知"),
+          );
+        } else if (len) fields.push(f(q, len, "块数据", len + " B"));
+        if (k === "IHDR" && len !== 13) warn("IHDR 长度错误");
+        if (k === "IDAT") idat = true;
+        if (k === "IEND") {
+          done = true;
+          if (len) warn("IEND 长度错误");
+        }
+        fields.push(f(e, 4, "CRC-32", hex(u(e), 8) + (ok ? " ✓" : " ×")));
+        add(p, e + 4, k, label, desc, fields);
+        p = e + 4;
+      }
+      if (!ihdr || !m.w || !m.h) warn("图像头缺失或尺寸无效");
+      if (!idat) warn("缺少 IDAT");
+      if (!done) warn("缺少 IEND");
+      if (p < n) {
+        if (done) warn("结束标记后还有数据");
+        add(p, n, "RAW", "剩余数据", "按原始字节展示。");
+      }
+    }
+    function readBMP({ a, d, n, s, u, m, add, f, warn }) {
+      if (n < 54 || u(14, true) < 40 || 14 + u(14, true) > n) {
+        warn("文件头不完整或 DIB 版本暂不支持");
+        add(0, n, "RAW", "原始数据", "仅解析 40 字节及以上的 Windows DIB 头。");
+        return m;
+      }
+      const off = u(10, true),
+        h = d.getInt32(22, true),
+        bits = d.getUint16(28, true),
+        end = 14 + u(14, true),
+        mode = u(30, true);
+      m.w = d.getInt32(18, true);
+      m.h = Math.abs(h);
+      add(
+        0,
+        14,
+        "BM",
+        "文件头",
+        "BMP 使用小端序。像素偏移指出图像数据从文件中的哪个字节开始。",
+        [
+          f(0, 2, "签名", "BM"),
+          f(2, 4, "文件大小", u(2, true) + " B"),
+          f(6, 4, "保留字段", u(6, true)),
+          f(10, 4, "像素偏移", off),
+        ],
+      );
+      const fields = [
+        f(14, 4, "头长度", end - 14),
+        f(18, 4, "宽度", m.w),
+        f(22, 4, "高度", h),
+        f(26, 2, "平面数", d.getUint16(26, true)),
+        f(28, 2, "每像素位数", bits),
+        f(30, 4, "压缩方式", mode || "BI_RGB"),
+        f(34, 4, "数据长度", u(34, true)),
+        f(38, 4, "水平像素/米", d.getInt32(38, true)),
+        f(42, 4, "垂直像素/米", d.getInt32(42, true)),
+        f(46, 4, "颜色数", u(46, true)),
+        f(50, 4, "重要颜色数", u(50, true)),
+      ];
+      if (end > 54) fields.push(f(54, end - 54, "扩展字段", end - 54 + " B"));
+      add(
+        14,
+        end,
+        "DIB",
+        "图像头",
+        "高度为正时从底行开始存储，为负时从顶行开始。每行末尾补齐至 4 字节的倍数。",
+        fields,
+      );
+      if (u(2, true) !== n) warn("声明长度与实际不符");
+      if (
+        m.w <= 0 ||
+        !m.h ||
+        off < end ||
+        off >= n ||
+        d.getUint16(26, true) !== 1
+      ) {
+        warn("尺寸、平面数或偏移无效");
+        if (end < n) add(end, n, "RAW", "剩余数据", "无法确定像素位置。");
+      } else {
+        if (off > end)
+          add(end, off, "GAP", "附加数据", "可能包含调色板、掩码或填充。");
+        const stride = Math.ceil((m.w * bits) / 32) * 4,
+          stop = off + stride * m.h;
+        let last = n;
+        if (mode === 0 && [24, 32].includes(bits)) {
+          if (stop > n) warn("像素数据截断");
+          else {
+            m.map = { off, stride, bpp: bits / 8, bottom: h > 0 };
+            last = stop;
+          }
+        }
+        add(
+          off,
+          last,
+          "DATA",
+          "图像数据",
+          m.map
+            ? `按蓝、绿、红顺序存储，每行占 ${stride} 字节。点击预览图可定位该像素。`
+            : "此编码仅展示原始数据，暂不映射像素。",
+        );
+        if (last < n) add(last, n, "TAIL", "尾部数据", "像素阵列之后的数据。");
+      }
+    }
+    function readJPEG({ a, d, n, s, m, add, f, warn }) {
+      add(0, 2, "SOI", "图像起点", "FF D8 标记 JPEG 数据流的开始。");
+      let p = 2,
+        ended = false,
+        scans = 0;
+      const types = {
+        219: [
+          "DQT",
+          "量化表",
+          "量化表控制频率系数的精度，直接影响图像细节与文件大小。",
+        ],
+        196: ["DHT", "编码表", "霍夫曼表把不同长度的比特序列映射成符号。"],
+        218: [
+          "SOS",
+          "扫描头",
+          "指定本次扫描的分量与编码表。渐进式 JPEG 包含多次扫描。",
+        ],
+        221: ["DRI", "重启间隔", "记录相邻重启标记间的最小编码单元数。"],
+        254: ["COM", "注释", "图像附带的注释内容。"],
+      };
+      while (p < n && !ended) {
+        if (m.blocks.length >= 1500) {
+          warn("分段过多，余下按原始字节展示");
+          break;
+        }
+        if (a[p] !== 255) {
+          warn("标记起始字节异常");
+          break;
+        }
+        let k = p + 1;
+        while (k < n && a[k] === 255) k++;
+        if (k >= n) {
+          warn("标记不完整");
+          break;
+        }
+        const code = a[k];
+        if (code === 217) {
+          add(p, k + 1, "EOI", "图像终点", "FF D9 标记 JPEG 数据流结束。");
+          ended = true;
+          p = k + 1;
+          break;
+        }
+        if (code === 1 || (code >= 208 && code <= 216)) {
+          add(p, k + 1, "MARK", "独立标记", "不带长度的标记。");
+          p = k + 1;
+          continue;
+        }
+        if (k + 3 > n) {
+          warn("缺少段长度");
+          break;
+        }
+        const len = d.getUint16(k + 1),
+          q = k + 3,
+          end = k + 1 + len;
+        if (len < 2 || end > n) {
+          warn("段长度超出文件");
+          break;
+        }
+        const frame =
+            code >= 192 && code <= 207 && ![196, 200, 204].includes(code),
+          app = code >= 224 && code <= 239;
+        const [key, label, desc] = frame
+          ? [
+              "SOF" + (code - 192),
+              "帧头",
+              code === 194
+                ? "渐进式编码将图像信息分散在多次扫描中。"
+                : "记录编码精度、原始尺寸与颜色分量数。",
+            ]
+          : app
+            ? [
+                "APP" + (code - 224),
+                "应用数据",
+                "可能包含 JFIF、Exif 或色彩配置。此处只识别段边界。",
+              ]
+            : types[code] || [
+                "FF" + hex(code),
+                "其他标记",
+                "长度包含长度字段本身，不含标记。",
+              ];
+        const fields = [
+          f(p, k + 1 - p, "标记", "FF " + hex(code)),
+          f(k + 1, 2, "段长度", len + " B"),
+        ];
+        if (frame && len >= 8) {
+          if (m.w) warn("存在多个帧头");
+          m.h = d.getUint16(q + 1);
+          m.w = d.getUint16(q + 3);
+          fields.push(
+            f(q, 1, "位深", a[q] + " bit"),
+            f(q + 1, 2, "高度", m.h + " px"),
+            f(q + 3, 2, "宽度", m.w + " px"),
+            f(q + 5, 1, "分量数", a[q + 5]),
+          );
+          if (len !== 8 + 3 * a[q + 5]) warn("帧头长度与分量数不匹配");
+          if (end > q + 6)
+            fields.push(f(q + 6, end - q - 6, "分量参数", end - q - 6 + " B"));
+        } else if (end > q)
+          fields.push(f(q, end - q, "块数据", end - q + " B"));
+        add(p, end, key, label, desc, fields);
+        p = end;
+        if (code === 218) {
+          scans++;
+          let j = p;
+          while (j < n) {
+            if (a[j] !== 255) {
+              j++;
+              continue;
+            }
+            let t = j + 1;
+            while (t < n && a[t] === 255) t++;
+            if (a[t] === 0 || (a[t] >= 208 && a[t] <= 215)) {
+              j = t + 1;
+              continue;
+            }
+            break;
+          }
+          if (j > p)
+            add(
+              p,
+              j,
+              "SCAN",
+              "扫描数据",
+              "包含压缩数据和可能的重启标记。取色跳至第一段扫描，不能逐像素对应文件偏移。",
+              [f(p, j - p, "块数据", j - p + " B")],
+            );
+          else warn("扫描数据为空");
+          p = j;
+        }
+      }
+      if (!ended) warn("缺少 EOI");
+      if (!m.w || !m.h || !scans) warn("缺少有效尺寸或扫描");
+      if (p < n) add(p, n, "TAIL", "剩余数据", "未解析的尾部字节。");
+    }
+    function pickBitmap(model, x, y) {
+      if (!model.map) return;
+      const { off, stride, bpp, bottom } = model.map,
+        p = off + (bottom ? model.h - 1 - y : y) * stride + x * bpp;
+      select(
+        model.blocks.find((t) => t.key === "DATA"),
+        null,
+        p,
+        p,
+        p + bpp,
+      );
+    }
+    function setupFormats() {
+      registerFormat({
+        type: "PNG",
+        match: ({ s }) => s(0, 8) === "\x89PNG\r\n\x1a\n",
+        read: readPNG,
+        mime: "image/png",
+        focus: "IHDR",
+        pick: compressed("IDAT"),
+        status: "✓ 各块 CRC 校验通过",
+        sample: () => sample("PNG"),
+      });
+      registerFormat({
+        type: "BMP",
+        match: ({ s }) => s(0, 2) === "BM",
+        read: readBMP,
+        mime: "image/bmp",
+        focus: "DIB",
+        pick: pickBitmap,
+        le: true,
+        status: "✓ 已解析文件头",
+        sample: () => sample("BMP"),
+      });
+      registerFormat({
+        type: "JPEG",
+        match: ({ a }) => a[0] === 255 && a[1] === 216,
+        read: readJPEG,
+        mime: "image/jpeg",
+        focus: "SOF",
+        pick: compressed("SCAN"),
+        status: "✓ 已解析 JPEG 分段",
+        sample: () => sample("JPEG"),
+      });
+    }
+    let a,
+      m,
+      b,
+      field,
+      pos,
+      lo,
+      hi,
+      cols = 16,
+      base = 0,
+      serial = 0,
+      filename,
+      timer,
+      canvas;
+    const text = (id, v) => ($(id).textContent = v),
+      fmt = (n) => n.toLocaleString("en-US") + " B";
+    function toast(t) {
+      text("toast", t);
+      $("toast").hidden = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => ($("toast").hidden = true), 2600);
+    }
+    function button(parent, t, fn, c = "") {
+      const el = document.createElement("button");
+      el.textContent = t;
+      el.className = c;
+      el.onclick = fn;
+      parent.append(el);
+      return el;
+    }
+    function node(parent, tag, t, c = "") {
+      const el = document.createElement(tag);
+      el.textContent = t;
+      el.className = c;
+      parent.append(el);
+      return el;
+    }
+    function structure() {
+      for (const id of ["tree", "bar", "legend"]) $(id).replaceChildren();
+      const used = new Set();
+      for (const x of m.blocks) {
+        const go = () => select(x),
+          active = x === b ? "on" : "";
+        const seg = button($("bar"), "", go, active);
+        seg.style.cssText = `--c:${x.color};flex:${x.end - x.start}`;
+        seg.title = x.key + " · " + fmt(x.end - x.start);
+        seg.setAttribute("aria-label", seg.title);
+        if (!used.has(x.key)) {
+          const tag = button(
+            $("legend"),
+            x.key,
+            go,
+            x.key === b.key ? "on" : "",
+          );
+          tag.prepend(document.createElement("i"));
+          tag.style.setProperty("--c", x.color);
+          used.add(x.key);
+        }
+        const row = button($("tree"), "", go, active);
+        row.style.setProperty("--c", x.color);
+        node(row, "i", "");
+        node(row, "code", x.key);
+        node(row, "span", x.label);
+        node(row, "small", fmt(x.end - x.start));
+        if (x === b)
+          for (const y of x.fields)
+            if (
+              ["宽度", "高度", "位深", "颜色类型", "每像素位数"].includes(
+                y.label,
+              )
+            ) {
+              const sub = button(
+                $("tree"),
+                y.label,
+                () => select(x, y),
+                "sub " + (field === y ? "on" : ""),
+              );
+              node(sub, "small", y.value);
+            }
+      }
+      node($('legend'),'small','文件布局 · 小块已放大','push');
+      for (const id of ['legend','bar']) {const box=$(id), selected=box.querySelector('.on');if(selected){const delta=selected.getBoundingClientRect().left-box.getBoundingClientRect().left;if(delta<0||delta+selected.offsetWidth>box.clientWidth)box.scrollLeft+=delta-box.clientWidth/3}}
+      const t = $("tree"),
+        active = t.querySelector(".on");
+      if (
+        active.offsetTop < t.scrollTop ||
+        active.offsetTop + 40 > t.scrollTop + t.clientHeight
+      )
+        t.scrollTop = active.offsetTop;
+    }
+    const hints = new Map(
+      Object.entries({
+        宽度: "每行包含的像素数。",
+        高度: "图像的行数。BMP 使用负数时表示自上而下存储。",
+        位深: "每个采样值的位数。PNG 索引色表示调色板索引的位数。",
+        颜色类型: "决定像素使用灰度、RGB 还是调色板，以及是否带透明通道。",
+        "CRC-32": "校验范围包含块类型与块数据，不含长度字段。",
+        每像素位数: "24 位图每个像素占 3 字节，行末可能另有填充。",
+        数据长度: "只计算块数据，不含长度、类型及 CRC 三个字段。",
+        像素偏移: "从文件开头到像素阵列首字节的距离。",
+        分量数: "帧中独立编码的图像分量数量。",
+        块类型: "四个 ASCII 字母标识当前块的用途。",
+      }),
+    );
+    function detail() {
+      const r = $("details");
+      r.replaceChildren();
+      const box = node(r, "div", "", "info");
+      node(box, "strong", b.key + " · " + b.label).style.color = b.color;
+      node(box, "p", b.desc);
+      node(box, "div", addr(lo) + " – " + addr(hi - 1), "range");
+      node(
+        box,
+        "small",
+        "选中 " + fmt(hi - lo) + (field ? " · " + field.label : ""),
+      );
+      if (field) {
+        const note = node(box, "div", "", "explanation");
+        const value = Array.from(
+          a.subarray(field.start, Math.min(field.start + 8, field.end)),
+          (v) => hex(v),
+        ).join(" ");
+        node(
+          note,
+          "code",
+          value +
+            (field.end - field.start > 8 ? " …" : "") +
+            " → " +
+            field.value,
+        );
+        node(
+          note,
+          "span",
+          field.hint ||
+            hints.get(field.label) ||
+            `字段从 ${addr(field.start)} 开始，共 ${fmt(field.end - field.start)}。`,
+        );
+      }
+      for (const y of b.fields) {
+        const line = button(
+          r,
+          y.label,
+          () => select(b, y),
+          "field " + (field === y ? "on" : ""),
+        );
+        node(line, "code", y.value);
+        line.title = addr(y.start) + " · " + fmt(y.end - y.start);
+      }
+      if (!b.fields.length)
+        node(
+          box,
+          "p",
+          Array.from(a.subarray(lo, Math.min(lo + 16, hi)), (v) => hex(v)).join(
+            " ",
+          ) + (hi - lo > 16 ? " …" : ""),
+          "mono",
+        );
+    }
+    let gridKey = "",
+      lastHit = null;
+    function inspectNumbers() {
+      const view = new DataView(a.buffer, a.byteOffset, a.length),
+        le = $("endian").value === "le";
+      for (const width of [16, 32]) {
+        const v =
+          pos + width / 8 <= a.length ? view["getUint" + width](pos, le) : "—";
+        text("u" + width, "U" + width + " " + v);
+        $("u" + width).title =
+          `从光标开始读取 ${width / 8} 字节无符号整数，剩余不足时显示横线`;
+      }
+    }
+    $("endian").onchange = inspectNumbers;
+    function draw() {
+      const g = $("grid"),
+        w = g.clientWidth;
+      cols = w >= 510 ? 16 : w >= 288 ? 8 : 4;
+      const ascii = w >= cols * 31 + 110;
+      g.style.setProperty("--n", cols);
+      g.style.setProperty("--ascii", ascii ? cols * 7.3 + 16 + "px" : "0px");
+      base = Math.floor(pos / 512) * 512;
+      const end = Math.min(a.length, base + 512);
+      const key = [base, cols, ascii].join("/");
+      if (key !== gridKey) {
+        gridKey = key;
+        let j = 0,
+          html =
+            '<div class="line head"><span>OFFSET</span>' +
+            Array.from(
+              { length: cols },
+              (_, i) => `<span>${hex(i)}</span>`,
+            ).join("") +
+            `<span>${ascii ? "ASCII" : ""}</span></div>`;
+        for (let p = base; p < end; p += cols) {
+          html += `<div class="line"><span>${hex(p, 8)}</span>`;
+          let chars = "";
+          for (let z = p; z < p + cols; z++) {
+            if (z >= end) {
+              html += "<span></span>";
+              continue;
+            }
+            while (m.blocks[j].end <= z) j++;
+            const v = a[z],
+              on = z >= lo && z < hi;
+            html += `<button tabindex="-1" data-i="${z}" style="--c:${m.blocks[j].color}" class="${on ? "selected " : ""}${z === pos ? "cursor" : ""}">${hex(v)}</button>`;
+            chars += `<b class="${on ? "mark" : ""}">${v >= 32 && v <= 126 ? "&#" + v + ";" : "·"}</b>`;
+          }
+          html +=
+            (ascii ? `<span class="ascii">${chars}</span>` : "") + "</div>";
+        }
+        g.innerHTML = html;
+      } else {
+        g.querySelector(".cursor")?.classList.remove("cursor");
+        g.querySelector(`[data-i="${pos}"]`).classList.add("cursor");
+        for (const [i, el] of g.querySelectorAll("[data-i]").entries())
+          el.classList.toggle("selected", i + base >= lo && i + base < hi);
+        for (const [i, el] of g.querySelectorAll(".ascii b").entries())
+          el.classList.toggle("mark", i + base >= lo && i + base < hi);
+      }
+      inspectNumbers();
+      text("context", `${b.key} · ${fmt(hi - lo)} 已选`);
+      $("context").title = addr(lo) + " – " + addr(hi - 1);
+      const cur = g.querySelector(".cursor"),
+        top = cur.getBoundingClientRect().top - g.getBoundingClientRect().top;
+      if (top < 40 || top > g.clientHeight - 30)
+        g.scrollTop += top - g.clientHeight / 2;
+      text(
+        "page",
+        `${base / 512 + 1} / ${Math.ceil(a.length / 512)} 页 · ${cols} 字节/行`,
+      );
+      $("prev").disabled = !base;
+      $("next").disabled = end === a.length;
+      const v = a[pos];
+      text("addr", addr(pos));
+      $("byte").innerHTML =
+        `<div class="row"><span class="num">0x${hex(v)}</span><small class="push">十进制 ${v}</small></div><div class="bits">${[...v.toString(2).padStart(8, "0")].map((i) => `<span class="${i === "1" ? "one" : ""}">${i}</span>`).join("")}</div><div class="row dim">ASCII <code id="char"></code><span class="push">Int8　${v > 127 ? v - 256 : v}</span></div>`;
+      text(
+        "char",
+        v === 32
+          ? "空格"
+          : v > 32 && v < 127
+            ? String.fromCharCode(v)
+            : "不可打印",
+      );
+    }
+    function select(
+      x,
+      y = null,
+      p = y?.start ?? x.start,
+      l = y?.start ?? x.start,
+      h = y?.end ?? x.end,
+    ) {
+      const changed = b !== x || field !== y;
+      if (b !== x) $("details").scrollTop = 0;
+      b = x;
+      field = y;
+      pos = p;
+      lo = l;
+      hi = h;
+      if (changed) structure();
+      detail();
+      if (y && changed) {
+        const item = $("details").querySelector(".explanation"),
+          r = $("details");
+        if (
+          item &&
+          item.offsetTop + item.offsetHeight > r.scrollTop + r.clientHeight
+        )
+          r.scrollTop = item.offsetTop + item.offsetHeight - r.clientHeight;
+        else if (item && item.offsetTop < r.scrollTop)
+          r.scrollTop = item.offsetTop;
+      }
+      draw();
+      if (canvas) text("pixel", "点击图像检查像素与数据");
+      if (m.map && x.key === "DATA" && canvas) {
+        const { off, stride, bpp, bottom } = m.map,
+          dx = (p - off) % stride,
+          dy = Math.floor((p - off) / stride);
+        if (dx < m.w * bpp)
+          pixel(Math.floor(dx / bpp), bottom ? m.h - 1 - dy : dy);
+        else text("pixel", "行尾填充字节");
+      }
+    }
+    function locate(p) {
+      if (!Number.isInteger(p) || p < 0 || p >= a.length)
+        return toast("有效偏移为 0 至 " + (a.length - 1));
+      const x = m.blocks.find((t) => p < t.end),
+        y = x.fields.find((t) => p >= t.start && p < t.end);
+      select(x, y || null, p, p, p + 1);
+    }
+    function pixel(x, y) {
+      const v = canvas.getContext("2d").getImageData(x, y, 1, 1).data;
+      const c = "#" + Array.from(v, (t) => hex(t)).join("");
+      text(
+        "pixel",
+        `(${x}, ${y})  ${c} · ${m.map ? "BGR 已定位" : "解码 RGBA"}`,
+      );
+      const i = document.createElement("i");
+      i.style.background = c;
+      $("pixel").prepend(i, " ");
+    }
+    async function load(file) {
+      if (!file) return;
+      const id = ++serial;
+      try {
+        if (file.size > 33554432)
+          throw Error("文件超过 32 MiB，请选择较小的文件");
+        const data = new Uint8Array(await file.arrayBuffer());
+        if (id !== serial) return;
+        const model = parse(data);
+        a = data;
+        m = model;
+        canvas = null;
+        filename = file.name;
+        text("name", filename);
+        $("name").title = filename;
+        text("size", fmt(a.length));
+        text("type", m.type);
+        text("count", m.blocks.length + " 个区块");
+        text("dims", m.w > 0 && m.h ? m.w + " × " + m.h : "");
+        text("stage", "无图像预览");
+        text("pixel", "可继续检查文件字节");
+        adapter = formats.get(m.type) || raw;
+        $("endian").value = adapter.le ? "le" : "be";
+        $("query").value = $("offset").value = "";
+        lastHit = null;
+        gridKey = "";
+        $("status").className = m.warnings.length ? "warn" : "";
+        text(
+          "status",
+          m.warnings.length ? "请检查文件结构" : adapter.status || "分段完成",
+        );
+        $("notice").hidden = !m.warnings.length;
+        $("notice").open = false;
+        text("issues", `${m.warnings.length} 条解析提示 · 展开查看原因及建议`);
+        $("reasons").replaceChildren();
+        for (const reason of m.warnings) node($("reasons"), "p", reason);
+        if (m.warnings.length) {
+          text("stage", "已暂停图像预览");
+          node(
+            $("reasons"),
+            "p",
+            "保留原文件，可先查看剩余字节。若文件被截断或校验失败，请与来源文件核对长度或重新导出。",
+          );
+        }
+        $("grid").scrollTop = 0;
+        $("tree").scrollTop = 0;
+        select(
+          m.blocks.find(
+            (x) => adapter.focus && x.key.startsWith(adapter.focus),
+          ) || m.blocks[0],
+        );
+        if (adapter.mime && m.w > 0 && m.h && !m.warnings.length) {
+          if (m.w * m.h > 12000000 || Math.max(m.w, m.h) > 12000) {
+            text("stage", "尺寸超过预览限制");
+            return;
+          }
+          const url = URL.createObjectURL(
+              new Blob([a], { type: adapter.mime }),
+            ),
+            img = new Image();
+          try {
+            img.src = url;
+            await img.decode();
+            if (id !== serial) return;
+            const c = document.createElement("canvas");
+            c.width = img.naturalWidth;
+            c.height = img.naturalHeight;
+            if (
+              c.width * c.height > 12000000 ||
+              Math.max(c.width, c.height) > 12000
+            )
+              throw Error("图像过大");
+            if (c.width !== m.w || c.height !== m.h)
+              text("dims", `${c.width} × ${c.height} · 显示`);
+            c.getContext("2d", { willReadFrequently: true }).drawImage(
+              img,
+              0,
+              0,
+            );
+            c.tabIndex = 0;
+            c.setAttribute("aria-label", "点击取色，按回车选择中心像素");
+            canvas = c;
+            $("stage").replaceChildren(c);
+            fit();
+            text("pixel", "点击图像检查像素与数据");
+            function inspect(x, y) {
+              adapter.pick?.(m, x, y);
+              pixel(x, y);
+            }
+            c.onclick = (e) => {
+              const r = c.getBoundingClientRect();
+              inspect(
+                Math.min(
+                  c.width - 1,
+                  Math.floor(((e.clientX - r.left) * c.width) / r.width),
+                ),
+                Math.min(
+                  c.height - 1,
+                  Math.floor(((e.clientY - r.top) * c.height) / r.height),
+                ),
+              );
+            };
+            c.onkeydown = (e) => {
+              if (e.key === "Enter") inspect(c.width >> 1, c.height >> 1);
+            };
+          } catch {
+            if (id === serial) text("stage", "浏览器未能解码此图像");
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+        }
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+    function fit() {
+      if (!canvas) return;
+      const r = Math.min(
+        ($("stage").clientWidth - 24) / canvas.width,
+        ($("stage").clientHeight - 24) / canvas.height,
+      );
+      canvas.style.width = canvas.width * r + "px";
+      canvas.style.height = canvas.height * r + "px";
+    }
+    // 三个样本共用一幅程序绘制的日落山湖。
+    function sample(kind) {
+      const c = document.createElement("canvas"),
+        w = (c.width = 160),
+        h = (c.height = 104),
+        g = c.getContext("2d");
+      let seed = 65;
+      const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647,
+        rect = (x, y, l, k, col) => {
+          g.fillStyle = col;
+          g.fillRect(Math.floor(x), Math.floor(y), l, k);
+        };
+      const sky = [
+        "#47397b",
+        "#684c99",
+        "#985ca5",
+        "#ce70a1",
+        "#ed8390",
+        "#ff9b80",
+        "#ffbc82",
+        "#ffda94",
+      ];
+      for (let y = 0; y < 64; y++) rect(0, y, w, 1, sky[y >> 3]);
+      for (let i = 0; i < 45; i++)
+        rect(rand() * w, rand() * 32, 1, 1, "#ffe3c2");
+      for (let y = -14; y <= 14; y++) {
+        const r = Math.round(Math.sqrt(196 - y * y));
+        rect(101 - r, 39 + y, 2 * r + 1, 1, "#fff0ad");
+      }
+      for (let i = 0; i < 25; i++)
+        rect(
+          rand() * 160,
+          20 + rand() * 30,
+          Math.floor(rand() * 28) + 3,
+          1,
+          "#ffb598",
+        );
+      for (let j = 0; j < 3; j++)
+        for (let x = 0; x < w; x++) {
+          const y = Math.floor(
+            40 +
+              j * 8 +
+              6 * Math.sin(x * 0.076 + j) +
+              3 * Math.cos(x * 0.19 + j) +
+              rand() * 2 +
+              7 * Math.cos((x - 100) / 24),
+          );
+          rect(x, y, 1, 70 - y, ["#995786", "#594579", "#302e58"][j]);
+        }
+      for (let y = 66; y < h; y++) {
+        rect(
+          0,
+          y,
+          w,
+          1,
+          ["#ee91a4", "#b575a7", "#875f9f", "#574880", "#393766"][
+            (y - 66) >> 3
+          ],
+        );
+        for (let j = 0; j < 9; j++)
+          rect(rand() * w, y, 1 + Math.floor(rand() * 12), 1, "#685596");
+        rect(
+          96 + rand() * 10 - (y - 66) * 0.3,
+          y,
+          Math.floor(rand() * 16) + 2,
+          1,
+          "#ffca91",
+        );
+      }
+      for (let x = 0; x < w; x++) {
+        const edge = Math.min(x, 159 - x),
+          y = Math.floor(70 + edge * 0.65 + Math.sin(x * 0.12) * 3);
+        rect(x, y, 1, 50, "#161b36");
+        if (edge < 46 && rand() < 0.34) {
+          const t = Math.floor(rand() * 22 + 35 - edge * 0.7);
+          for (let j = 0; j < t; j++) {
+            const r = Math.floor(j * 0.17 * (0.5 + (j % 7) / 9));
+            rect(x - r, y - t + j, r * 2 + 1, 1, "#161b36");
+          }
+        }
+      }
+      if (kind !== "BMP") {
+        const raw = atob(c.toDataURL(formats.get(kind).mime).split(",")[1]);
+        return load(
+          new File(
+            [Uint8Array.from(raw, (t) => t.charCodeAt(0))],
+            "afterglow." + kind.toLowerCase(),
+          ),
+        );
+      }
+      const bytes = new Uint8Array(54 + w * h * 3),
+        d = new DataView(bytes.buffer);
+      bytes.set([66, 77]);
+      for (const [p, v] of [
+        [2, bytes.length],
+        [10, 54],
+        [14, 40],
+        [18, w],
+        [22, h],
+        [34, w * h * 3],
+      ])
+        d.setUint32(p, v, true);
+      bytes[26] = 1;
+      bytes[28] = 24;
+      const rgba = g.getImageData(0, 0, w, h).data;
+      for (let i = 0; i < w * h; i++) {
+        const q = ((h - 1 - Math.floor(i / w)) * w + (i % w)) * 4;
+        bytes.set([rgba[q + 2], rgba[q + 1], rgba[q]], 54 + i * 3);
+      }
+      return load(new File([bytes], "afterglow.bmp"));
+    }
+    $("open").onclick = () => $("pick").click();
+    $("pick").onchange = (e) => {
+      load(e.target.files[0]);
+      e.target.value = "";
+    };
+    $("examples").onchange = (e) => {
+      if (e.target.value) formats.get(e.target.value).sample();
+      e.target.value = "";
+    };
+    window.ondragover = (e) => {
+      e.preventDefault();
+      document.body.classList.add("drop");
+    };
+    window.ondragleave = (e) => {
+      if (!e.relatedTarget) document.body.classList.remove("drop");
+    };
+    window.ondrop = (e) => {
+      e.preventDefault();
+      document.body.classList.remove("drop");
+      load(e.dataTransfer.files[0]);
+    };
+    $("jump").onsubmit = (e) => {
+      e.preventDefault();
+      const v = $("offset").value.trim();
+      locate(/^(0x[\da-f]+|\d+)$/i.test(v) ? Number(v) : NaN);
+    };
+    $("grid").onclick = (e) => {
+      if (e.target.dataset.i != null) {
+        locate(+e.target.dataset.i);
+        $("grid").focus({ preventScroll: true });
+      }
+    };
+    $("grid").onkeydown = (e) => {
+      const k = {
+        ArrowUp: -cols,
+        ArrowDown: cols,
+        ArrowLeft: -1,
+        ArrowRight: 1,
+      }[e.key];
+      if (k) {
+        e.preventDefault();
+        locate(pos + k);
+      }
+    };
+    $("prev").onclick = () => locate(base - 512);
+    $("next").onclick = () => locate(base + 512);
+    function modal(title, body) {
+      text("title", title);
+      text("intro", body);
+      $("modal").showModal();
+    }
+    $("name").onclick = () =>
+      modal(
+        filename,
+        [
+          `${fmt(a.length)} · ${m.type} · ${m.blocks.length} 个区块`,
+          m.w && m.h ? `原始尺寸 ${m.w} × ${m.h}` : "",
+          `前 8 字节 ${Array.from(a.subarray(0, 8), (v) => hex(v)).join(" ")}`,
+          `最大区块（含头部）`,
+          ...[...m.blocks]
+            .sort((x, y) => y.end - y.start - (x.end - x.start))
+            .slice(0, 4)
+            .map(
+              (x) =>
+                `${x.key}  ${addr(x.start)}  ${fmt(x.end - x.start)}  ${(((x.end - x.start) * 100) / a.length).toFixed(2)}%`,
+            ),
+          `当前选区 ${addr(lo)} – ${addr(hi - 1)} · ${fmt(hi - lo)}`,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      );
+    $("help").onclick = () =>
+      modal(
+        "从一张图片开始",
+        `01   点击文件名查看体积占比。点击区块或字段选择整段，点击字节仅选中 1 B。\n\n02   Ctrl / ⌘ + F 查找 HEX 或 UTF-8。试试 49 48 44 52 或 IHDR。偏移从 0 开始，支持十进制与 0x 前缀，方向键移动光标。\n\n03   U16 和 U32 从光标起读取 2 或 4 个字节，可切换字节序。横线表示剩余字节不足。\n\n04   未压缩 24 / 32 位 BMP 可定位像素。PNG 和 JPEG 取色只跳到首个压缩数据段。JPEG 仅查看分段和基础帧信息。\n\n05   文件上限 32 MiB，复制上限 64 KiB。界面显示首尾字节，JSON 中 end 不含末端。仅保存外观偏好。`,
+      );
+    $("copy").onclick = async () => {
+      if (hi - lo > 65536) return toast("选区超过 64 KiB，请选择较小的字段");
+      const v = Array.from(a.subarray(lo, hi), (t) => hex(t)).join(" ");
+      try {
+        await navigator.clipboard.writeText(v);
+        toast("已复制十六进制选区");
+      } catch {
+        modal("请手动复制", v);
+      }
+    };
+    $("save").onclick = () => {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(
+        new Blob(
+          [
+            JSON.stringify(
+              {
+                filename,
+                size: a.length,
+                endExclusive: true,
+                ...m,
+                blocks: m.blocks.map(({ color, ...part }) => ({
+                  ...part,
+                  color: getComputedStyle(document.documentElement)
+                    .getPropertyValue(color.slice(4, -1))
+                    .trim(),
+                })),
+              },
+              null,
+              2,
+            ),
+          ],
+          { type: "application/json" },
+        ),
+      );
+      link.download = filename + ".json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+    };
+    new ResizeObserver(() => {
+      if (a) {
+        fit();
+        draw();
+      }
+    }).observe($("grid"));
+    function showFind(open) {
+      $("search").hidden = !open;
+      $("goSearch").setAttribute("aria-expanded", String(open));
+      if (open) {
+        $("query").focus();
+        $("query").select();
+      } else $("grid").focus();
+    }
+    $("goSearch").onclick = () => showFind($("search").hidden);
+    $("closeSearch").onclick = () => showFind(false);
+    $("format").onchange = () => {
+      $("query").placeholder =
+        $("format").value === "HEX" ? "49 48 44 52" : "IHDR";
+      lastHit = null;
+    };
+    document.addEventListener("keydown", (e) => {
+      if ($("modal").open) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        showFind(true);
+      }
+      if (e.key === "Escape" && !$("search").hidden) showFind(false);
+    });
+    // KMP 全文件查找，按需返回相邻匹配，不为高频序列建立索引。
+    function findBytes(reverse) {
+      const t = $("query").value,
+        isHex = $("format").value === "HEX",
+        v = t.replace(/\s+/g, "");
+      if (isHex && !/^(?:[a-f\d]{2})+$/i.test(v))
+        return toast("请输入完整的十六进制字节，例如 49 48");
+      if (!t) return toast("请输入查找内容");
+      const pattern = isHex
+        ? Uint8Array.from(v.match(/../g), (x) => parseInt(x, 16))
+        : new TextEncoder().encode(t);
+      if (reverse) pattern.reverse();
+      const len = pattern.length,
+        fail = new Uint32Array(len);
+      for (let i = 1, j = 0; i < len; i++) {
+        while (j && pattern[i] !== pattern[j]) j = fail[j - 1];
+        if (pattern[i] === pattern[j]) j++;
+        fail[i] = j;
+      }
+      const id = $("format").value + t,
+        skip =
+          lastHit?.id === id &&
+          lastHit.p === pos &&
+          lo === pos &&
+          hi === pos + len
+            ? 1
+            : 0;
+      function scan(from, to, step) {
+        for (let i = from, j = 0; i !== to; i += step) {
+          while (j && a[i] !== pattern[j]) j = fail[j - 1];
+          if (a[i] === pattern[j]) j++;
+          if (j === len) return reverse ? i : i - len + 1;
+        }
+        return -1;
+      }
+      let p = reverse
+        ? scan(Math.min(a.length - 1, pos + len - 1 - skip), -1, -1)
+        : scan(pos + skip, a.length, 1);
+      if (p < 0) {
+        p = reverse ? scan(a.length - 1, -1, -1) : scan(0, a.length, 1);
+        if (p < 0) return toast("没有找到匹配内容");
+        toast(reverse ? "已从末尾继续查找" : "已从开头继续查找");
+      }
+      lastHit = { id, p };
+      const block = m.blocks.find((x) => x.end > p);
+      select(
+        block,
+        block.fields.find((y) => p >= y.start && p + len <= y.end) || null,
+        p,
+        p,
+        p + len,
+      );
+      if (p + len > block.end) toast("结果跨区块，字段面板显示起始块");
+    }
+    $("search").onsubmit = (e) => {
+      e.preventDefault();
+      findBytes(false);
+    };
+    $("backward").onclick = () => findBytes(true);
+    for (const btn of document.querySelectorAll(".mobileNav button"))
+      btn.onclick = () => {
+        document
+          .querySelector(btn.dataset.target)
+          .scrollIntoView({ block: "start" });
+        if (btn.dataset.target === ".hex")
+          $("grid").focus({ preventScroll: true });
+      };
+    setupFormats();
+    sample("PNG");
+  </script>
+</html>
